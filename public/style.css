@@ -187,12 +187,15 @@ button.chip.on { background: var(--accent); color: var(--accent-ink); border-col
 .photo .x { position: absolute; top: 4px; right: 4px; width: 28px; height: 28px; border-radius: 50%; border: 0; background: rgba(0, 0, 0, .7); color: #fff; cursor: pointer; font-size: 14px; }
 .photo .by { position: absolute; left: 0; right: 0; bottom: 0; padding: 16px 7px 5px; font-size: 11px; line-height: 1.25; background: linear-gradient(transparent, rgba(0, 0, 0, .8)); pointer-events: none; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .photo .by b { display: block; overflow: hidden; text-overflow: ellipsis; }
+.photo video { width: 100%; height: 100%; object-fit: cover; background: #000; }
+.photo .play { position: absolute; top: 50%; left: 50%; width: 42px; height: 42px; margin: -21px 0 0 -21px; border-radius: 50%; background: rgba(0, 0, 0, .65); border: 2px solid #fff; color: #fff; display: grid; place-items: center; font-size: 16px; padding-left: 3px; pointer-events: none; }
 .gallery { grid-template-columns: repeat(3, 1fr); gap: 4px; }
 .upload-btn input { display: none; }
 
 .lightbox { position: fixed; inset: 0; z-index: 100; background: rgba(0, 0, 0, .95); display: flex; flex-direction: column; touch-action: pan-y; }
 .lightbox .lb-img { flex: 1; min-height: 0; display: grid; place-items: center; padding: calc(12px + var(--safe-t)) 12px 0; }
-.lightbox .lb-img img { max-height: 100%; max-width: 100%; object-fit: contain; border-radius: 6px; }
+.lightbox .lb-img img, .lightbox .lb-img video { max-height: 100%; max-width: 100%; object-fit: contain; border-radius: 6px; }
+.lightbox .lb-img video { width: 100%; background: #000; }
 .lightbox .lb-bar { display: flex; align-items: center; gap: 10px; padding: 12px 16px calc(14px + var(--safe-b)); }
 .lightbox .lb-cap { flex: 1; min-width: 0; font-size: 14px; }
 .lightbox .lb-cap b { display: block; }
@@ -370,3 +373,52 @@ input[type=datetime-local].input::-webkit-date-and-time-value { text-align: left
 
 /* Spiel: Antwortblatt zum Mitlesen (alle Plätze besetzt) */
 .answers.readonly .input { opacity: 1; border-style: dashed; color: var(--text); -webkit-text-fill-color: var(--text); }
+
+/* QR-Codes (Einladung, Plakat, Beamer) */
+.qr-box { background: #fff; border-radius: 14px; padding: 10px; width: min(100%, 280px); margin: 14px auto; }
+.qr-box svg { display: block; width: 100%; height: auto; }
+.steps { display: grid; grid-template-columns: 1fr; gap: 12px; text-align: left; font-size: 14px; line-height: 1.4; }
+.steps ol { margin: 4px 0 0; padding-left: 20px; }
+.steps li + li { margin-top: 2px; }
+@media (min-width: 560px) { .steps { grid-template-columns: 1fr 1fr; } }
+
+/* Plakat (A4) – auf dem Bildschirm als Vorschau, beim Drucken allein auf der Seite */
+.poster { background: #fff; color: #000; border-radius: 12px; padding: 28px 24px; text-align: center; max-width: 560px; margin: 0 auto; aspect-ratio: 210 / 297; display: flex; flex-direction: column; }
+.poster-head { display: flex; align-items: center; justify-content: center; gap: 10px; text-align: left; }
+.poster-head img { width: 54px; height: 54px; filter: invert(1); }
+.poster-head b { display: block; font-style: italic; font-weight: 900; letter-spacing: .02em; font-size: 18px; }
+.poster-head span { font-size: 12px; color: #444; }
+.poster-title { font-size: clamp(30px, 8vw, 46px); line-height: .95; font-style: italic; font-weight: 900; text-transform: uppercase; margin: 22px 0 6px; }
+.poster-sub { margin: 0; font-size: 13px; color: #444; font-weight: 700; }
+.poster-qr { width: 58%; padding: 0; margin: 16px auto 6px; }
+.poster-url { font-weight: 800; font-size: 15px; word-break: break-all; margin-bottom: 14px; }
+.poster .steps { margin-top: auto; border-top: 2px solid #000; padding-top: 12px; font-size: 12.5px; color: #000; }
+@media print {
+  @page { size: A4 portrait; margin: 0; }
+  html, body { background: #fff !important; }
+  .topbar, .tabbar, .no-print, #toasts, #conn { display: none !important; }
+  main, #main { padding: 0 !important; margin: 0 !important; max-width: none !important; }
+  .poster { width: 210mm; height: 297mm; max-width: none; aspect-ratio: auto; border-radius: 0; padding: 18mm 16mm 14mm; box-sizing: border-box; }
+  .poster-title { font-size: 64px; margin-top: 16mm; }
+  .poster-sub { font-size: 18px; }
+  .poster-qr { width: 105mm; }
+  .poster-url { font-size: 22px; }
+  .poster .steps { font-size: 15px; grid-template-columns: 1fr 1fr; }
+}
+
+/* Beamer/Vollbild: Code gross, Text daneben (Querformat) bzw. darüber (Handy) */
+.qr-screen { min-height: 100vh; min-height: 100dvh; display: grid; grid-template-columns: 1fr; align-items: center; justify-items: center; gap: 24px; padding: 24px 16px; text-align: center; }
+.qr-screen h1 { font-size: clamp(34px, 7vw, 88px); line-height: .95; text-transform: uppercase; font-style: italic; font-weight: 900; margin: 10px 0; }
+.qr-logo { width: clamp(56px, 8vw, 110px); }
+.qr-url { font-weight: 800; font-size: clamp(16px, 2.4vw, 30px); margin: 0 0 18px; word-break: break-all; }
+.qr-screen .steps { font-size: clamp(13px, 1.5vw, 20px); max-width: 720px; }
+.qr-screen-code { width: min(86vw, 74vh); padding: 18px; margin: 0; }
+@media (min-width: 900px) and (orientation: landscape) {
+  .qr-screen { grid-template-columns: 1fr auto; text-align: left; padding: 4vh 6vw; gap: 5vw; }
+  .qr-screen .steps { grid-template-columns: 1fr; }
+  .qr-screen-code { width: min(44vw, 84vh); }
+}
+.install-hint { margin-top: 16px; display: flex; gap: 10px; align-items: center; justify-content: space-between; line-height: 1.4; }
+.install-hint .btn { flex: none; }
+.status-line { display: flex; flex-wrap: wrap; gap: 6px 16px; margin-bottom: 14px; padding: 10px 14px; }
+.warn-text { color: #ffb020; font-weight: 800; }

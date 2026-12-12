@@ -6,7 +6,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { one, all, run, tx, UPLOAD_DIR, getSetting, setSetting } from './db.js';
 import {
-  HttpError, hashPassword, verifyPassword, createSession, destroySession,
+  HttpError, hashPassword, hashPasswordAsync, verifyPasswordAsync, createSession, destroySession,
   requireUser, requireAdmin, createToken, consumeToken, limit,
 } from './auth.js';
 import { verifyMail, resetMail, mailConfigured } from './mail.js';
@@ -64,17 +64,24 @@ function resolveGroup({ groupMode, groupName, groupCode }, userId = null) {
 }
 
 // ---------- Uploads ----------
+// Fotos (werden im Browser verkleinert) und Videos (z.B. für «Camp News»), max. MAX_VIDEO_MB pro Datei
+export const MAX_UPLOAD_MB = Math.max(15, Number(process.env.MAX_VIDEO_MB) || 200);
+const EXT = {
+  'image/jpeg': '.jpg', 'image/png': '.png', 'image/webp': '.webp', 'image/gif': '.gif', 'image/heic': '.heic',
+  'video/mp4': '.mp4', 'video/quicktime': '.mov', 'video/webm': '.webm', 'video/x-m4v': '.mp4',
+};
 const upload = multer({
   storage: multer.diskStorage({
     destination: UPLOAD_DIR,
-    filename: (_req, file, cb) => {
-      const ext = { 'image/jpeg': '.jpg', 'image/png': '.png', 'image/webp': '.webp', 'image/gif': '.gif', 'image/heic': '.heic' }[file.mimetype] || '.img';
-      cb(null, crypto.randomBytes(16).toString('hex') + ext);
-    },
+    filename: (_req, file, cb) => cb(null, crypto.randomBytes(16).toString('hex') + (EXT[file.mimetype] || '.img')),
   }),
-  limits: { fileSize: 15 * 1024 * 1024, files: 20 },
-  fileFilter: (_req, file, cb) => cb(null, /^image\//.test(file.mimetype)),
+  limits: { fileSize: MAX_UPLOAD_MB * 1024 * 1024, files: 20 },
+  // Videos nur als Hauptdatei, Vorschaubilder (thumbs) immer als Bild
+  fileFilter: (_req, file, cb) => cb(null, /^image\//.test(file.mimetype) || (file.fieldname === 'photos' && file.mimetype in EXT)),
 });
+// SQL-Ausdruck: ist die Datei ein Video?
+const isVideoName = (f) => /\.(mp4|mov|webm)$/.test(f || '');
+const isVideo = (col) => `(${col} LIKE '%.mp4' OR ${col} LIKE '%.mov' OR ${col} LIKE '%.webm')`;
 const removeFile = (f) => f && fs.rm(path.join(UPLOAD_DIR, path.basename(f)), { force: true }, () => {});
 const uploadedFiles = (req) => [
   ...(Array.isArray(req.files) ? req.files : Object.values(req.files || {}).flat()),
@@ -104,7 +111,8 @@ function leaderboard() {
     GROUP BY g.id ORDER BY total DESC, g.name COLLATE NOCASE`);
 }
 
-const PHOTO_COLS = `p.id, '/uploads/' || p.file AS url, '/uploads/' || COALESCE(p.thumb, p.file) AS thumb, u.display_name AS by`;
+const PHOTO_COLS = `p.id, '/uploads/' || p.file AS url, '/uploads/' || COALESCE(p.thumb, p.file) AS thumb, u.display_name AS by,
+  ${isVideo('p.file')} AS video`;
 const photosOf = (submissionId) => all(`SELECT ${PHOTO_COLS}
   FROM photos p LEFT JOIN users u ON u.id = p.user_id WHERE p.submission_id = ? ORDER BY p.id`, submissionId);
 
@@ -135,7 +143,19 @@ const fmtEvent = (ts) => new Date(ts).toLocaleString('de-CH', { timeZone: 'Europ
 
 export function apiRouter({ io, game }) {
   const r = express.Router();
-  const refresh = (topic) => io.emit('refresh', topic);
+  // Änderungen live an alle melden. Mehrere Meldungen zum selben Thema innert 300 ms → nur eine,
+  // damit bei vielen Uploads gleichzeitig nicht 170 Handys mehrmals pro Sekunde neu laden.
+  const pendingTopics = new Set();
+  let flushTimer = null;
+  const refresh = (topic) => {
+    pendingTopics.add(topic);
+    flushTimer ||= setTimeout(() => {
+      flushTimer = null;
+      const topics = [...pendingTopics];
+      pendingTopics.clear();
+      for (const t of topics) io.emit('refresh', t);
+    }, 300);
+  };
   initPush();
 
   // Ankündigung speichern, live an alle in der App melden und optional als Push verschicken
@@ -169,6 +189,8 @@ export function apiRouter({ io, game }) {
       emailVerification: verificationOn(),
       leaderboardHidden: getSetting('leaderboardHidden', false),
       defaults: { categories: DEFAULT_CATEGORIES, letters: DEFAULT_LETTERS },
+      maxUploadMb: MAX_UPLOAD_MB,
+      appUrl: process.env.APP_URL || process.env.DOMAIN ? appUrl(req) : null, // für den QR-Code
     });
   });
 
@@ -197,9 +219,11 @@ export function apiRouter({ io, game }) {
         : 'Mit dieser E-Mail gibt es schon ein Konto, das noch nicht bestätigt ist.'), { code: existing.verified ? 'exists' : 'unverified' });
     }
     const verified = verificationOn() ? 0 : 1;
+    const pwHash = await hashPasswordAsync(pw);
+    if (one('SELECT 1 FROM users WHERE username = ?', mail)) throw new HttpError(409, 'Mit dieser E-Mail gibt es schon ein Konto – logge dich ein.');
     const userId = tx(() => {
       const id = run(`INSERT INTO users (username, display_name, password_hash, verified, created_at) VALUES (?, ?, ?, ?, ?)`,
-        mail, name, hashPassword(pw), verified, now()).id;
+        mail, name, pwHash, verified, now()).id;
       run('UPDATE users SET group_id = ? WHERE id = ?', resolveGroup(b, id), id);
       return id;
     });
@@ -218,12 +242,12 @@ export function apiRouter({ io, game }) {
     res.json({ ok: true, verify: true, email: mail, mailError });
   });
 
-  r.post('/login', (req, res) => {
+  r.post('/login', async (req, res) => {
     const login = String(req.body?.email || '').trim().toLowerCase();
     limit(`login-ip:${req.ip}`, 600, MIN);
     limit(`login:${login}`, 10, 10 * MIN, 'Zu viele Versuche für dieses Konto – warte 10 Minuten oder setze dein Passwort zurück.');
     const u = one('SELECT id, password_hash, verified FROM users WHERE username = ?', login);
-    if (!u || !verifyPassword(String(req.body?.password || ''), u.password_hash)) throw new HttpError(401, 'E-Mail oder Passwort falsch');
+    if (!u || !(await verifyPasswordAsync(String(req.body?.password || ''), u.password_hash))) throw new HttpError(401, 'E-Mail oder Passwort falsch');
     if (!u.verified) {
       throw Object.assign(new HttpError(403, 'Bitte bestätige zuerst deine E-Mail-Adresse (Link in der Mail).'), { code: 'unverified' });
     }
@@ -262,12 +286,12 @@ export function apiRouter({ io, game }) {
     res.json({ ok: true });
   });
 
-  r.post('/reset', (req, res) => {
+  r.post('/reset', async (req, res) => {
     limit(`token:${req.ip}`, 200, 10 * MIN);
-    const pw = password(req.body?.password);
+    const pwHash = await hashPasswordAsync(password(req.body?.password));
     const userId = consumeToken(String(req.body?.token || ''), 'reset');
     if (!userId) throw bad('Dieser Link ist ungültig oder abgelaufen. Fordere einfach einen neuen an.');
-    run('UPDATE users SET password_hash = ?, verified = 1 WHERE id = ?', hashPassword(pw), userId);
+    run('UPDATE users SET password_hash = ?, verified = 1 WHERE id = ?', pwHash, userId);
     run('DELETE FROM sessions WHERE user_id = ?', userId);
     createSession(req, res, userId);
     res.json({ ok: true });
@@ -365,7 +389,7 @@ export function apiRouter({ io, game }) {
     // Live-Hinweis an alle: "Davids Crew hat ein neues Foto hochgeladen"
     const info = one('SELECT g.name AS groupName, c.title AS challengeTitle FROM groups g, challenges c WHERE g.id = ? AND c.id = ?',
       req.user.group_id, int(req.params.id));
-    io.emit('photo:new', { ...info, count: photos.length, userId: req.user.id });
+    io.emit('photo:new', { ...info, count: photos.length, videos: photos.filter((f) => isVideoName(f.filename)).length, userId: req.user.id });
     res.json({ ok: true });
   });
 
@@ -412,21 +436,22 @@ export function apiRouter({ io, game }) {
           '/uploads/' || gp.file AS url, '/uploads/' || COALESCE(gp.thumb, gp.file) AS thumb,
           CASE WHEN gp.official = 1 THEN 'ICF Youth' ELSE COALESCE(g.name, u.display_name, 'Camp') END AS groupName,
           gp.group_id AS groupId, NULL AS challengeId, gp.caption AS challengeTitle, gp.caption AS caption,
-          CASE WHEN gp.official = 1 THEN NULL ELSE u.display_name END AS by, gp.user_id AS userId, gp.created_at AS createdAt
+          CASE WHEN gp.official = 1 THEN NULL ELSE u.display_name END AS by, gp.user_id AS userId, gp.created_at AS createdAt,
+          ${isVideo('gp.file')} AS video
         FROM gallery_photos gp LEFT JOIN groups g ON g.id = gp.group_id LEFT JOIN users u ON u.id = gp.user_id
         WHERE gp.official IN (${flags.join(', ')})`);
     }
     if (wantChallenges) {
       parts.push(`SELECT 'photo' AS kind, p.id, '/uploads/' || p.file AS url, '/uploads/' || COALESCE(p.thumb, p.file) AS thumb,
           g.name AS groupName, g.id AS groupId, c.id AS challengeId, c.title AS challengeTitle, '' AS caption,
-          u.display_name AS by, p.user_id AS userId, p.created_at AS createdAt
+          u.display_name AS by, p.user_id AS userId, p.created_at AS createdAt, ${isVideo('p.file')} AS video
         FROM photos p JOIN submissions s ON s.id = p.submission_id JOIN groups g ON g.id = s.group_id
         JOIN challenges c ON c.id = s.challenge_id LEFT JOIN users u ON u.id = p.user_id
         WHERE ${admin ? '1 = 1' : 'c.published = 1'}${challenge ? ' AND c.id = ?' : ''}`);
       if (challenge) params.push(challenge);
     }
     if (!parts.length) throw bad('Unbekannte Auswahl');
-    let sql = `SELECT kind, id, url, thumb, groupName, groupId, challengeId, challengeTitle, caption, by, userId, createdAt
+    let sql = `SELECT kind, id, url, thumb, groupName, groupId, challengeId, challengeTitle, caption, by, userId, createdAt, video
       FROM (${parts.join(' UNION ALL ')})`;
     const [t, k, i] = String(req.query.before || '').split(':');
     if (t && k && i) {
@@ -465,9 +490,10 @@ export function apiRouter({ io, game }) {
     } catch (e) { cleanupUploads(req); throw e; }
     refresh('gallery');
     const groupName = req.user.group_id ? one('SELECT name FROM groups WHERE id = ?', req.user.group_id)?.name : null;
+    const videos = photos.filter((f) => isVideoName(f.filename)).length;
     io.emit('photo:new', official
-      ? { official: true, groupName: 'ICF Youth', caption, count: photos.length, userId: req.user.id }
-      : { snapshot: true, groupName: groupName || req.user.display_name, by: req.user.display_name, caption, count: photos.length, userId: req.user.id });
+      ? { official: true, groupName: 'ICF Youth', caption, count: photos.length, videos, userId: req.user.id }
+      : { snapshot: true, groupName: groupName || req.user.display_name, by: req.user.display_name, caption, count: photos.length, videos, userId: req.user.id });
     res.json({ ok: true });
   });
 
@@ -580,6 +606,19 @@ export function apiRouter({ io, game }) {
       res.json({ ok: true, push: ann?.push ?? null });
     } catch (e) { cleanupUploads(req); throw e; }
   });
+  // Entwurf mit einem Tipp freischalten – auf Wunsch mit Ankündigung und Push
+  a.post('/challenges/:id/publish', async (req, res) => {
+    const c = one('SELECT id, title, description, published FROM challenges WHERE id = ?', int(req.params.id));
+    if (!c) throw new HttpError(404, 'Challenge nicht gefunden');
+    if (c.published) throw bad('Diese Challenge ist schon sichtbar');
+    run('UPDATE challenges SET published = 1, created_at = ? WHERE id = ?', now(), c.id);
+    refresh('challenges');
+    refresh('gallery');
+    const flag = (v) => (v === true || v === '1' ? '1' : '0');
+    req.body = { announce: flag(req.body?.announce), push: flag(req.body?.push) };
+    const ann = await announceChallenge(req, c.id, { ...c, published: 1 });
+    res.json({ ok: true, push: ann?.push ?? null });
+  });
   a.delete('/challenges/:id', (req, res) => {
     const c = one('SELECT id, image, thumb FROM challenges WHERE id = ?', int(req.params.id));
     if (!c) throw new HttpError(404, 'Challenge nicht gefunden');
@@ -617,6 +656,27 @@ export function apiRouter({ io, game }) {
     refresh('announcements');
     res.json({ ok: true });
   });
+  // Live-Status fürs Admin-Dashboard: verbundene Handys, Push-Geräte, Speicher
+  let diskCache = null;
+  a.get('/status', (req, res) => {
+    if (!diskCache || Date.now() - diskCache.at > 60_000) {
+      diskCache = { at: Date.now(), uploadsMb: null, freeMb: null };
+      try {
+        let bytes = 0;
+        for (const f of fs.readdirSync(UPLOAD_DIR)) bytes += fs.statSync(path.join(UPLOAD_DIR, f)).size;
+        diskCache.uploadsMb = Math.round(bytes / 1024 / 1024);
+        const st = fs.statfsSync(UPLOAD_DIR);
+        diskCache.freeMb = Math.round((st.bavail * st.bsize) / 1024 / 1024);
+      } catch { /* im Demo nicht verfügbar */ }
+    }
+    res.json({
+      online: io.engine?.clientsCount ?? null,
+      people: new Set([...io.sockets.sockets.values()].map((s) => s.data.userId)).size,
+      push: one('SELECT COUNT(*) AS devices, COUNT(DISTINCT user_id) AS people FROM push_subscriptions'),
+      uploadsMb: diskCache.uploadsMb,
+      freeMb: diskCache.freeMb,
+    });
+  });
   a.get('/push/stats', (req, res) => {
     res.json(one('SELECT COUNT(*) AS devices, COUNT(DISTINCT user_id) AS people FROM push_subscriptions'));
   });
@@ -634,7 +694,7 @@ export function apiRouter({ io, game }) {
       }));
       thumbs.slice(photos.length).forEach((f) => removeFile(f.filename));
       refresh('gallery');
-      io.emit('photo:new', { official: true, groupName: 'ICF Youth', caption, count: photos.length, userId: req.user.id });
+      io.emit('photo:new', { official: true, groupName: 'ICF Youth', caption, count: photos.length, videos: photos.filter((f) => isVideoName(f.filename)).length, userId: req.user.id });
       res.json({ ok: true });
     } catch (e) { cleanupUploads(req); throw e; }
   });
@@ -658,7 +718,7 @@ export function apiRouter({ io, game }) {
     res.json(req.query.pending === '1' ? submissionsFor('s.points IS NULL') : submissionsFor('1 = 1'));
   });
   a.post('/submissions/:id/points', (req, res) => {
-    const s = one(`SELECT s.id, s.group_id, c.title FROM submissions s JOIN challenges c ON c.id = s.challenge_id WHERE s.id = ?`, int(req.params.id));
+    const s = one(`SELECT s.id, s.group_id, s.points, s.challenge_id, c.title FROM submissions s JOIN challenges c ON c.id = s.challenge_id WHERE s.id = ?`, int(req.params.id));
     if (!s) throw new HttpError(404, 'Einreichung nicht gefunden');
     const raw = req.body?.points;
     const pts = raw === null || raw === '' || raw === undefined ? null : Math.max(-10000, Math.min(10000, int(raw)));
@@ -672,6 +732,13 @@ export function apiRouter({ io, game }) {
     });
     refresh('points');
     refresh('submissions');
+    // Erste Bewertung → die Smallgroup bekommt Bescheid (in der App und per Push)
+    if (s.points === null && pts !== null) {
+      const msg = `${s.title}: ${pts > 0 ? `+${pts}` : pts} Punkte`;
+      io.to(`group:${s.group_id}`).emit('submission:rated', { title: s.title, points: pts, challengeId: s.challenge_id });
+      sendPush({ title: '✅ Eure Challenge ist bewertet', body: msg, url: `#/challenges/${s.challenge_id}`, tag: `rated-${s.id}` },
+        { groupId: s.group_id }).catch((e) => console.error('Push fehlgeschlagen:', e.message));
+    }
     res.json({ ok: true });
   });
 

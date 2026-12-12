@@ -91,4 +91,10 @@ function timingSafeEqual(a, b) {
   return diff === 0;
 }
 
-export default { randomBytes, createHash, scryptSync, timingSafeEqual };
+function scrypt(pw, salt, len, cb) {
+  let out;
+  try { out = scryptSync(pw, salt, len); } catch (e) { setTimeout(() => cb(e)); return; }
+  setTimeout(() => cb(null, out));
+}
+
+export default { randomBytes, createHash, scryptSync, scrypt, timingSafeEqual };

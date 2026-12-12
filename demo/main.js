@@ -6,9 +6,10 @@ import { initStore, kvGet, kvSet, files, wipe, clearAll } from './store.js';
 import { pickWord } from './words.js';
 import { coverFiles } from '../public/cover.js';
 import { artFiles } from './art.js';
+import { CHALLENGE_PRESETS } from '../server/challenge-presets.js';
 
 // Wird die Version erhöht, bekommen alle Demo-Geräte frische Beispieldaten
-const SEED_VERSION = 4;
+const SEED_VERSION = 5;
 
 // Einstellungen wie in der .env – im Demo ohne Mails
 globalThis.__DEMO_ENV = { DEMO: '1', EMAIL_VERIFICATION: 'off', ADMIN_USERNAME: 'admin', ADMIN_PASSWORD: 'admin', DATA_DIR: 'data' };
@@ -295,25 +296,27 @@ async function seed() {
   run('UPDATE groups SET created_by = ? WHERE id = ?', noah, g2);
   run('UPDATE groups SET created_by = ? WHERE id = ?', elia, g3);
 
-  const challenge = async (n, title, description, points, deadline) => {
+  // Die festen Camp-Challenges (server/challenge-presets.js) – im Demo direkt sichtbar
+  const challenge = async (n, { title, description, points, variant }, deadline) => {
     // Titelbild im JFC-Stil – derselbe Generator wie im Admin-Formular
-    const cover = await coverFiles(title, n);
+    const cover = await coverFiles(title, variant);
     const file = `${fileId()}.jpg`;
     const thumb = `${fileId()}.jpg`;
     files.put(file, cover.image);
     files.put(thumb, cover.thumb);
     return run(`INSERT INTO challenges (title, description, points, deadline, published, image, thumb, created_at)
-      VALUES (?, ?, ?, ?, 1, ?, ?, ?)`, title, description, points, deadline, file, thumb, now - (10 - n) * H).id;
+      VALUES (?, ?, ?, ?, 1, ?, ?, ?)`, title, description, points, deadline, file, thumb, now - (12 + n) * H).id;
   };
-  const c1 = await challenge(0, 'Human Pyramid', 'Baut als Smallgroup eine menschliche Pyramide – mit möglichst vielen Leuten.\n\nBonus: Ein Leiter ist mit drauf!', 100, null);
-  const c2 = await challenge(1, 'Selfie mit einem Leiter', 'Macht ein Smallgroup-Selfie mit einer Person aus dem Leiterteam. Je kreativer, desto besser!', 50, now + 2 * 24 * H);
-  const c3 = await challenge(2, 'Lobpreis-Flashmob', 'Singt in der Mittagspause spontan einen Worship-Song – an einem Ort, wo man es nicht erwartet. Filmt oder fotografiert es!', 80, null);
+  const deadlines = [now + 30 * H, now + 2 * 24 * H, now + 10 * H, null, null, now + 20 * H];
+  const ids = {};
+  for (const [n, p] of CHALLENGE_PRESETS.entries()) ids[p.slug] = await challenge(n, p, deadlines[n] ?? null);
+  const preset = (slug) => ({ id: ids[slug], title: CHALLENGE_PRESETS.find((p) => p.slug === slug).title });
 
   // Ankündigungen: eine neue Challenge + das Quick-Event "Ping Pong Battle"
   const admin = M.db.one("SELECT id FROM users WHERE role = 'admin'").id;
   run(`INSERT INTO announcements (title, body, kind, link, pushed, created_by, created_at) VALUES (?, ?, 'challenge', ?, 1, ?, ?)`,
-    'Neue Challenge: Lobpreis-Flashmob', 'Singt in der Mittagspause spontan einen Worship-Song – an einem Ort, wo man es nicht erwartet.',
-    `#/challenges/${c3}`, admin, now - 3 * H);
+    'Neue Challenge: Rainbow Hunt', 'Findet sieben Gegenstände in den Farben des Regenbogens und legt sie in der richtigen Reihenfolge nebeneinander.',
+    `#/challenges/${ids['rainbow-hunt']}`, admin, now - 3 * H);
   const battle = new Date(now + 90 * 60_000);
   battle.setMinutes(Math.ceil(battle.getMinutes() / 15) * 15, 0, 0);
   run(`INSERT INTO announcements (title, body, kind, event_at, location, pushed, created_by, created_at) VALUES (?, ?, 'event', ?, ?, 1, ?, ?)`,
@@ -334,9 +337,13 @@ async function seed() {
         gid, points, `Challenge: ${title}`, `submission:${sid}`, now - H);
     }
   };
-  await submit(c1, 'Human Pyramid', 'pyramid', g2, noah, 'Davids Crew', 2, 80, 'Drei Stockwerke! 💪');
-  await submit(c2, 'Selfie mit einem Leiter', 'selfie', g2, noah, 'Davids Crew', 1, 50, '');
-  await submit(c2, 'Selfie mit einem Leiter', 'selfie', g3, elia, 'Salz & Licht', 1, null, 'Mit Leiterin Anna 🙌');
+  const news = preset('camp-news');
+  const rainbow = preset('rainbow-hunt');
+  const cross = preset('kreuzwortraetsel-des-tages');
+  await submit(news.id, news.title, 'news', g2, noah, 'Davids Crew', 1, 90, 'Unsere Sendung mit Wetterbericht aus dem Foyer 🎤');
+  await submit(rainbow.id, rainbow.title, 'rainbow', g2, mia, 'Davids Crew', 1, 70, 'Alle sieben gefunden 🌈');
+  await submit(rainbow.id, rainbow.title, 'rainbow', g3, elia, 'Salz & Licht', 1, null, 'Indigo war am schwierigsten 😅');
+  await submit(cross.id, cross.title, 'crossword', g3, sara, 'Salz & Licht', 1, null, 'Lösungswort: HOFFNUNG');
 
   // Fotos vom ICF-Youth-Team (in der Galerie mit Namen "ICF Youth")
   const official = [

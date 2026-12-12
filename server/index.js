@@ -8,14 +8,17 @@ import { Server } from 'socket.io';
 import multer from 'multer';
 import { UPLOAD_DIR, backupDatabase } from './db.js';
 import { authMiddleware, userFromCookieHeader, loadUser, ensureAdmin, HttpError } from './auth.js';
-import { apiRouter } from './routes.js';
+import { apiRouter, MAX_UPLOAD_MB } from './routes.js';
 import { createGame } from './game.js';
 import { mailConfigured } from './mail.js';
+import { seedPresetChallenges } from './seed.js';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const PORT = Number(process.env.PORT) || 3000;
 
 ensureAdmin();
+const presets = seedPresetChallenges();
+if (presets) console.log(`  ✔ ${presets} Camp-Challenges als Entwürfe angelegt (Admin → Challenges → freischalten)`);
 if (!mailConfigured && process.env.EMAIL_VERIFICATION !== 'off') {
   console.log('  ⚠️  SMTP ist nicht eingerichtet – Bestätigungs-Mails werden nur hier in der Konsole angezeigt.');
 }
@@ -24,6 +27,7 @@ const app = express();
 app.set('trust proxy', 1);
 app.disable('x-powered-by');
 const server = http.createServer(app);
+server.requestTimeout = 30 * 60_000; // grosse Video-Uploads über langsames Mobilnetz nicht abbrechen
 const io = new Server(server, { maxHttpBufferSize: 1e5 });
 const game = createGame(io);
 
@@ -38,7 +42,8 @@ app.get('/uploads/:file', (req, res) => {
   const full = path.join(UPLOAD_DIR, file);
   if (!/^[a-f0-9]{32}\.\w+$/.test(file) || !fs.existsSync(full)) return res.status(404).end();
   res.set('Cache-Control', 'private, max-age=604800, immutable');
-  res.sendFile(full);
+  // iPhone-Videos (.mov) als MP4 ausliefern, damit sie auch in Chrome/Android abspielen
+  res.sendFile(full, file.endsWith('.mov') ? { headers: { 'Content-Type': 'video/mp4' } } : undefined);
 });
 
 // Kurze Links aus den Mails → passende Seite in der App
@@ -51,7 +56,8 @@ app.use(express.static(path.join(__dirname, '..', 'public'), { extensions: ['htm
 // Fehler einheitlich als JSON zurückgeben
 app.use((err, req, res, _next) => {
   if (err instanceof multer.MulterError) {
-    const msg = err.code === 'LIMIT_FILE_SIZE' ? 'Bild ist zu gross (max. 15 MB)' : err.code === 'LIMIT_FILE_COUNT' ? 'Maximal 10 Bilder auf einmal' : 'Upload fehlgeschlagen';
+    const msg = err.code === 'LIMIT_FILE_SIZE' ? `Datei ist zu gross (max. ${MAX_UPLOAD_MB} MB) – Video kürzer oder in 1080p filmen`
+      : err.code === 'LIMIT_FILE_COUNT' ? 'Maximal 10 Dateien auf einmal' : 'Upload fehlgeschlagen';
     return res.status(400).json({ error: msg });
   }
   const status = err instanceof HttpError ? err.status : err.status || 500;

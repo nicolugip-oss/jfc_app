@@ -38,21 +38,34 @@ export function allowedEndpoint(endpoint) {
   }
 }
 
-/** Schickt eine Nachricht an alle Geräte (ausser an die Person, die sie ausgelöst hat). */
-export async function sendPush({ title, body = '', url = '#/', tag }, { excludeUserId = null } = {}) {
+/**
+ * Schickt eine Nachricht an alle Geräte (ausser an die Person, die sie ausgelöst hat)
+ * oder – mit groupId – nur an die Geräte einer Smallgroup.
+ * Höchstens PUSH_PARALLEL Nachrichten gleichzeitig, damit auch 300+ Geräte zügig und stabil beliefert werden.
+ */
+const PUSH_PARALLEL = 25;
+export async function sendPush({ title, body = '', url = '#/', tag }, { excludeUserId = null, groupId = null } = {}) {
   const exclude = process.env.DEMO === '1' ? null : excludeUserId; // im Demo ist Admin = Teilnehmer-Gerät
-  const subs = all('SELECT id, endpoint, p256dh, auth FROM push_subscriptions WHERE user_id IS NOT ?', exclude);
+  const subs = groupId
+    ? all(`SELECT s.id, s.endpoint, s.p256dh, s.auth FROM push_subscriptions s JOIN users u ON u.id = s.user_id
+           WHERE u.group_id = ? AND s.user_id IS NOT ?`, groupId, exclude)
+    : all('SELECT id, endpoint, p256dh, auth FROM push_subscriptions WHERE user_id IS NOT ?', exclude);
   const payload = JSON.stringify({ title, body, url, tag });
   let sent = 0;
-  await Promise.all(subs.map(async (s) => {
-    try {
-      await sendNotification({ endpoint: s.endpoint, keys: { p256dh: s.p256dh, auth: s.auth } }, payload, { TTL: 6 * 3600, urgency: 'high', timeout: 10_000 });
-      sent++;
-    } catch (e) {
-      // Abo abgelaufen oder abgemeldet → entfernen
-      if (e.statusCode === 404 || e.statusCode === 410) run('DELETE FROM push_subscriptions WHERE id = ?', s.id);
-      else console.error('Push fehlgeschlagen:', e.statusCode || '', e.body || e.message);
+  let next = 0;
+  const worker = async () => {
+    while (next < subs.length) {
+      const s = subs[next++];
+      try {
+        await sendNotification({ endpoint: s.endpoint, keys: { p256dh: s.p256dh, auth: s.auth } }, payload, { TTL: 6 * 3600, urgency: 'high', timeout: 10_000 });
+        sent++;
+      } catch (e) {
+        // Abo abgelaufen oder abgemeldet → entfernen
+        if (e.statusCode === 404 || e.statusCode === 410) run('DELETE FROM push_subscriptions WHERE id = ?', s.id);
+        else console.error('Push fehlgeschlagen:', e.statusCode || '', e.body || e.message);
+      }
     }
-  }));
+  };
+  await Promise.all(Array.from({ length: Math.min(PUSH_PARALLEL, subs.length) }, worker));
   return { sent, total: subs.length };
 }

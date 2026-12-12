@@ -23,15 +23,17 @@ const DEMO = !!window.JFC_DEMO;
 const now = () => Date.now() + S.offset;
 const isAdmin = () => S.me?.user.role === 'admin';
 
-async function api(method, url, body) {
+async function api(method, url, body, { onProgress } = {}) {
   if (S.demo) {
     try {
+      onProgress?.(1);
       return await S.demo.api(method, url, body);
     } catch (e) {
       if (e.status === 401 && S.me && !url.endsWith('/login')) { S.me = null; go('/login'); }
       throw e;
     }
   }
+  if (onProgress && body instanceof FormData) return xhrUpload(method, url, body, onProgress);
   const opts = { method, headers: {}, credentials: 'same-origin' };
   if (body instanceof FormData) opts.body = body;
   else if (body !== undefined) { opts.headers['Content-Type'] = 'application/json'; opts.body = JSON.stringify(body); }
@@ -41,6 +43,26 @@ async function api(method, url, body) {
   if (res.status === 401 && S.me && !url.endsWith('/login')) { S.me = null; go('/login'); }
   if (!res.ok) throw Object.assign(new Error(data.error || 'Fehler'), { code: data.code, status: res.status });
   return data;
+}
+
+// Upload mit Fortschritt (für Videos) – fetch kann das nicht
+function xhrUpload(method, url, body, onProgress) {
+  return new Promise((resolve, reject) => {
+    const x = new XMLHttpRequest();
+    x.open(method, url);
+    x.withCredentials = true;
+    x.upload.onprogress = (e) => { if (e.lengthComputable) onProgress(e.loaded / e.total); };
+    x.onerror = () => reject(new Error('Verbindung unterbrochen – bitte nochmals versuchen'));
+    x.ontimeout = x.onerror;
+    x.onload = () => {
+      let data = {};
+      try { data = JSON.parse(x.responseText); } catch {}
+      if (x.status === 401 && S.me) { S.me = null; go('/login'); }
+      if (x.status >= 200 && x.status < 300) resolve(data);
+      else reject(Object.assign(new Error(data.error || (x.status === 413 ? 'Datei ist zu gross' : 'Fehler')), { code: data.code, status: x.status }));
+    };
+    x.send(body);
+  });
 }
 
 function toast(msg, type = '') {
@@ -81,6 +103,66 @@ async function shrinkImage(file, max = 1600, quality = 0.85) {
   } catch { return file; }
 }
 
+const isVideoFile = (f) => /^video\//.test(f.type) || /\.(mp4|mov|m4v|webm)$/i.test(f.name || '');
+const mb = (bytes) => `${Math.round(bytes / 1024 / 1024)} MB`;
+
+// Vorschaubild für ein Video (erstes Bild nach ~1 s); klappt das nicht, ein schlichtes ▶-Bild
+async function videoPoster(file, max = 480) {
+  const draw = (src) => {
+    const c = document.createElement('canvas');
+    const w = src?.videoWidth || 16, h = src?.videoHeight || 9;
+    const scale = Math.min(1, max / Math.max(w, h));
+    c.width = Math.max(1, Math.round((src ? w : max) * (src ? scale : 1)));
+    c.height = Math.max(1, Math.round((src ? h : max * 9 / 16) * (src ? scale : 1)));
+    const g = c.getContext('2d');
+    g.fillStyle = '#000';
+    g.fillRect(0, 0, c.width, c.height);
+    if (src) g.drawImage(src, 0, 0, c.width, c.height);
+    else {
+      g.fillStyle = '#fff';
+      g.beginPath();
+      const cx = c.width / 2, cy = c.height / 2, r = c.height * 0.18;
+      g.moveTo(cx - r * 0.7, cy - r); g.lineTo(cx + r, cy); g.lineTo(cx - r * 0.7, cy + r);
+      g.fill();
+    }
+    return new Promise((r) => c.toBlob((b) => r(new File([b], 'video-vorschau.jpg', { type: 'image/jpeg' })), 'image/jpeg', 0.78));
+  };
+  const url = URL.createObjectURL(file);
+  try {
+    const v = document.createElement('video');
+    v.muted = true;
+    v.playsInline = true;
+    v.preload = 'auto';
+    v.src = url;
+    await new Promise((ok, no) => { v.onloadedmetadata = ok; v.onerror = no; setTimeout(no, 8000); });
+    v.currentTime = Math.min(1, (v.duration || 2) / 2);
+    await new Promise((ok, no) => { v.onseeked = ok; v.onerror = no; setTimeout(no, 8000); });
+    return await draw(v);
+  } catch {
+    return draw(null);
+  } finally { URL.revokeObjectURL(url); }
+}
+
+// Fotos verkleinern, Videos unverändert + Vorschaubild → FormData (photos[i] gehört zu thumbs[i])
+async function addMedia(fd, files, status) {
+  const max = (S.config?.maxUploadMb || 200) * 1024 * 1024;
+  for (const f of files) {
+    if (isVideoFile(f)) {
+      if (f.size > max) throw new Error(`Das Video ist ${mb(f.size)} gross (max. ${mb(max)}). Tipp: kürzer oder in 1080p statt 4K filmen.`);
+      if (status) status.textContent = 'Bereite Video vor …';
+      fd.append('photos', f);
+      fd.append('thumbs', await videoPoster(f));
+    } else {
+      fd.append('photos', await shrinkImage(f));
+      fd.append('thumbs', await shrinkImage(f, 480, 0.75));
+    }
+  }
+}
+const progressText = (files) => (p) => {
+  const big = [...files].some(isVideoFile);
+  return `Lade hoch … ${big || p < 1 ? `${Math.round(p * 100)} %` : ''}${big && p < 1 ? ' – App bitte offen lassen' : ''}`;
+};
+
 // Bild gross anzeigen – mit Blättern (Wischen / Pfeiltasten) innerhalb eines [data-lb]-Bereichs
 document.addEventListener('click', (e) => {
   const img = e.target.closest('img[data-full]');
@@ -89,6 +171,7 @@ document.addEventListener('click', (e) => {
   const imgs = group ? $$('img[data-full]', group) : [img];
   openLightbox(imgs.map((i) => ({
     full: i.dataset.full, cap: i.dataset.cap || '', sub: i.dataset.sub || '', id: i.dataset.photoId, kind: i.dataset.kind || 'photo', mine: i.dataset.mine === '1',
+    video: i.dataset.video === '1', poster: i.getAttribute('src'),
   })), imgs.indexOf(img));
 });
 
@@ -99,7 +182,9 @@ function openLightbox(items, index) {
   const show = () => {
     const it = items[i];
     box.innerHTML = out(html`
-      <div class="lb-img"><img src="${it.full}" alt=""></div>
+      <div class="lb-img">${it.video
+        ? html`<video src="${it.full}" poster="${it.poster}" controls playsinline preload="metadata"></video>`
+        : html`<img src="${it.full}" alt="">`}</div>
       ${items.length > 1 ? html`<button class="lb-nav lb-prev" data-nav="-1" aria-label="Zurück">‹</button><button class="lb-nav lb-next" data-nav="1" aria-label="Weiter">›</button>` : ''}
       <div class="lb-bar">
         <div class="lb-cap">${it.cap ? html`<b>${it.cap}</b>` : ''}${it.sub ? html`<span class="muted small">${it.sub}</span>` : ''}${items.length > 1 ? html`<div class="muted small">${i + 1} / ${items.length}</div>` : ''}</div>
@@ -119,11 +204,12 @@ function openLightbox(items, index) {
     if (nav) return move(Number(nav.dataset.nav));
     const del = e.target.closest('[data-lbdel]');
     if (del) {
-      if (!confirm(isAdmin() ? 'Dieses Foto für alle löschen?' : 'Dein Foto löschen?')) return;
+      const what = items[i].video ? 'Video' : 'Foto';
+      if (!confirm(isAdmin() ? `Dieses ${what} für alle löschen?` : `Dein ${what} löschen?`)) return;
       return busy(del, async () => {
         // Challenge-Fotos → /api/photos, Fotos ohne Challenge (ICF Youth, Schnappschüsse) → /api/gallery
         await api('DELETE', items[i].kind === 'photo' ? `/api/photos/${items[i].id}` : `/api/gallery/${items[i].id}`);
-        toast('Foto gelöscht');
+        toast(`${what} gelöscht`);
         items.splice(i, 1);
         if (!items.length) return close();
         i = Math.min(i, items.length - 1);
@@ -133,7 +219,8 @@ function openLightbox(items, index) {
     if (e.target.closest('[data-lbclose]') || e.target.classList.contains('lb-img')) close();
   });
   let x0 = null;
-  box.addEventListener('touchstart', (e) => { x0 = e.touches[0].clientX; }, { passive: true });
+  // Wischen zum Blättern – nicht auf dem Video (dort wird gespult)
+  box.addEventListener('touchstart', (e) => { x0 = e.target.closest('video') ? null : e.touches[0].clientX; }, { passive: true });
   box.addEventListener('touchend', (e) => {
     if (x0 === null) return;
     const dx = e.changedTouches[0].clientX - x0;
@@ -178,6 +265,8 @@ const routes = [
   { path: '/admin/punkte', view: viewPoints, admin: true, tab: 'admin' },
   { path: '/admin/gruppen', view: viewGroups, admin: true, tab: 'admin' },
   { path: '/beamer', view: viewBeamer, bare: true, wide: true },
+  { path: '/admin/qr', view: viewQrAdmin, admin: true, tab: 'admin' },
+  { path: '/qr', view: viewQrScreen, bare: true, wide: true },
 ];
 
 function matchPath(pattern, path) {
@@ -257,7 +346,13 @@ function connectSocket() {
   if (S.socket) return;
   S.socket = S.demo ? S.demo.socket() : io({ transports: ['websocket', 'polling'] });
   const conn = (on) => $('#conn')?.classList.toggle('off', !on);
-  S.socket.on('connect', () => conn(true));
+  let wasConnected = false;
+  S.socket.on('connect', () => {
+    conn(true);
+    // Nach Funkloch/Standby: alles nachladen, was in der Zwischenzeit passiert ist
+    if (wasConnected) queueRefresh(REFRESH_TOPICS);
+    wasConnected = true;
+  });
   S.socket.on('disconnect', () => conn(false));
   S.socket.on('game:state', (s) => {
     S.offset = s.serverNow - Date.now();
@@ -271,19 +366,51 @@ function connectSocket() {
     S.view?.onStopped?.(p);
     if (!S.view?.onStopped && S.game?.joined) toast(`🛑 STOPP! ${p.by ? p.by + ' war am schnellsten' : 'Runde vorbei'}`);
   });
-  S.socket.on('refresh', (topic) => S.view?.onRefresh?.(topic));
+  S.socket.on('refresh', (topic) => queueRefresh([topic]));
+  S.socket.on('submission:rated', (p) => {
+    vibrate(120);
+    toast(`✅ ${p.title}: ${signed(p.points)} Punkte für eure Smallgroup`, 'ok');
+  });
   S.socket.on('announcement:new', (p) => {
     if (p.userId === S.me?.user.id) return;
     toast(`${p.kind === 'event' ? '⚡ Quick-Event' : p.kind === 'challenge' ? '📸' : '📢'}: ${p.title}`);
   });
   S.socket.on('photo:new', (p) => {
     if (!p?.groupName || p.userId === S.me?.user.id) return;
-    const n = p.count > 1 ? `${p.count} neue Fotos` : 'neues Foto';
-    if (p.official) toast(`⭐ ${p.count > 1 ? `${p.count} neue Fotos` : 'Neues Foto'} vom ICF Youth${p.caption ? `: ${p.caption}` : ''}`);
-    else if (p.snapshot) toast(`📸 ${p.by}${p.groupName !== p.by ? ` (${p.groupName})` : ''} hat ${p.count > 1 ? `${p.count} Fotos` : 'ein Foto'} geteilt${p.caption ? `: ${p.caption}` : ''}`);
-    else toast(`📷 ${p.groupName}: ${n} bei «${p.challengeTitle}»`);
+    // "Foto", "Video" oder gemischt "Dateien"
+    const word = p.videos === p.count ? (p.count > 1 ? 'Videos' : 'Video') : p.videos ? 'Fotos/Videos' : (p.count > 1 ? 'Fotos' : 'Foto');
+    const neu = p.count > 1 ? `${p.count} neue ${word}` : `${word === 'Video' ? 'neues Video' : 'neues Foto'}`;
+    if (p.official) toast(`⭐ ${neu[0].toUpperCase() + neu.slice(1)} vom ICF Youth${p.caption ? `: ${p.caption}` : ''}`);
+    else if (p.snapshot) toast(`📸 ${p.by}${p.groupName !== p.by ? ` (${p.groupName})` : ''} hat ${p.count > 1 ? `${p.count} ${word}` : word === 'Video' ? 'ein Video' : 'ein Foto'} geteilt${p.caption ? `: ${p.caption}` : ''}`);
+    else toast(`${p.videos ? '🎬' : '📷'} ${p.groupName}: ${neu} bei «${p.challengeTitle}»`);
   });
 }
+// Neu laden bündeln: kurz zufällig warten (damit nicht alle 170 Handys in derselben Millisekunde anfragen),
+// und solange die App im Hintergrund ist, gar nicht – erst beim Zurückkommen.
+const REFRESH_TOPICS = ['announcements', 'challenges', 'submissions', 'gallery', 'points', 'groups'];
+const refreshQueue = new Set();
+let refreshTimer = null;
+function queueRefresh(topics) {
+  topics.forEach((t) => refreshQueue.add(t));
+  if (document.hidden || refreshTimer) return;
+  refreshTimer = setTimeout(flushRefresh, 150 + Math.random() * 1200);
+}
+function flushRefresh() {
+  refreshTimer = null;
+  if (document.hidden) return;
+  const topics = [...refreshQueue];
+  refreshQueue.clear();
+  // Pro Ansicht reicht ein Neuladen: aufhören, sobald die Ansicht auf ein Thema reagiert hat
+  for (const t of topics) { if (S.view?.onRefresh?.(t)) break; }
+}
+let hiddenSince = 0;
+document.addEventListener('visibilitychange', () => {
+  if (document.hidden) { hiddenSince = Date.now(); return; }
+  // Länger weg gewesen (Handy gesperrt)? Dann sicherheitshalber alles nachladen
+  if (hiddenSince && Date.now() - hiddenSince > 60_000) REFRESH_TOPICS.forEach((t) => refreshQueue.add(t));
+  if (refreshQueue.size && !refreshTimer) refreshTimer = setTimeout(flushRefresh, 100);
+});
+
 function disconnectSocket() {
   S.socket?.disconnect();
   S.socket = null;
@@ -295,7 +422,25 @@ function disconnectSocket() {
    ========================================================= */
 const brandHtml = () => html`
   <div class="brand"><img src="logo.png" alt="JFC Logo"><div><b>Jesus<br>First Camp</b><small>ICF Youth Zürich · 26/27</small></div></div>`;
-const authPage = (content) => html`<div class="auth-wrap"><div class="auth">${brandHtml()}${content}</div></div>`;
+const authPage = (content) => html`<div class="auth-wrap"><div class="auth">${brandHtml()}${content}${installHint()}</div></div>`;
+
+// App installieren: Android/Chrome bietet einen Knopf an, beim iPhone geht es über «Teilen»
+window.addEventListener('beforeinstallprompt', (e) => { e.preventDefault(); S.installEvt = e; $$('[data-install]').forEach((b) => b.hidden = false); });
+window.addEventListener('appinstalled', () => { S.installEvt = null; $$('.install-hint').forEach((el) => el.remove()); });
+function installHint() {
+  if (isStandalone()) return '';
+  if (!isIOS() && !S.installEvt && !/Android/i.test(navigator.userAgent)) return ''; // Computer: kein Hinweis
+  if (isIOS()) return html`<div class="card install-hint small"><span>📲 <b>Als App installieren:</b> In Safari unten auf <b>Teilen</b> ⬆︎ tippen → <b>«Zum Home-Bildschirm»</b>. Nur so bekommst du Push-Benachrichtigungen.</span></div>`;
+  return html`<div class="card install-hint small"><span>📲 Installiere die App auf deinem Startbildschirm (Chrome-Menü ⋮ → «App installieren») – mit Push-Benachrichtigungen.</span>
+    <button class="btn sm primary" data-install ${S.installEvt ? '' : 'hidden'}>Installieren</button></div>`;
+}
+document.addEventListener('click', async (e) => {
+  const b = e.target.closest('[data-install]');
+  if (!b || !S.installEvt) return;
+  S.installEvt.prompt();
+  const { outcome } = await S.installEvt.userChoice.catch(() => ({}));
+  if (outcome === 'accepted') { S.installEvt = null; b.closest('.install-hint')?.remove(); }
+});
 
 async function refreshMe() {
   const me = await api('GET', '/api/me');
@@ -512,8 +657,114 @@ function showGroupCode() {
     <h2>Smallgroup «${g.name}» ist bereit 🎉</h2>
     <p>Lade jetzt deine Smallgroup ein: Wer den Link öffnet und sich registriert, landet direkt in eurer Gruppe.</p>
     <div class="card center" style="margin:12px 0"><div class="small muted">Code (falls jemand ihn eintippen will)</div><div class="join-code">${g.code}</div></div>
-    <div class="row"><button class="btn primary grow" data-share>📨 Einladen</button><button class="btn grow" data-close>Später</button></div>`);
+    <div class="row"><button class="btn primary grow" data-share>📨 Einladen</button><button class="btn grow" data-invite-qr>▦ QR-Code</button><button class="btn grow" data-close>Später</button></div>`);
   $('[data-share]', m).onclick = () => shareCode(g);
+  $('[data-invite-qr]', m).onclick = () => { m.remove(); inviteQr(g); };
+}
+// QR-Code zum Einladen: Handy hinhalten, die anderen scannen und landen direkt in der Smallgroup
+async function inviteQr(g) {
+  const m = modal(html`
+    <h2 class="center">👥 ${g.name}</h2>
+    <p class="small muted center" style="margin-top:-4px">Mit der Handykamera scannen → registrieren → ihr seid in derselben Smallgroup.</p>
+    <div class="qr-box" data-qr></div>
+    <div class="center"><div class="small muted">oder Code eingeben</div><div class="join-code">${g.code}</div></div>
+    <div class="row" style="margin-top:14px"><button class="btn primary grow" data-share>📨 Link teilen</button><button class="btn grow" data-close>Schliessen</button></div>`);
+  $('[data-share]', m).onclick = () => shareCode(g);
+  set($('[data-qr]', m), raw(await qrSvg(inviteLink(g))));
+}
+
+/* ---------- QR-Codes ---------- */
+// Adresse der App (ohne #…): in der echten App APP_URL/DOMAIN aus der .env, sonst die aktuelle Seite
+const appLink = () => (S.config?.appUrl || location.href.split('#')[0].replace(/index\.html$/, ''));
+let qrLib = null;
+function loadQrLib() {
+  qrLib ||= new Promise((resolve, reject) => {
+    const sc = document.createElement('script');
+    sc.src = 'vendor/qrcode.js';
+    sc.onload = () => resolve(window.qrcode);
+    sc.onerror = () => { qrLib = null; reject(new Error('QR-Code konnte nicht geladen werden')); };
+    document.head.append(sc);
+  });
+  return qrLib;
+}
+/** QR-Code als SVG (schwarz auf weiss, skaliert mit dem Container). */
+async function qrSvg(text, { margin = 2, level = 'M' } = {}) {
+  const qrcode = await loadQrLib();
+  const q = qrcode(0, level);
+  q.addData(text);
+  q.make();
+  const n = q.getModuleCount();
+  let d = '';
+  for (let r = 0; r < n; r++) for (let c = 0; c < n; c++) if (q.isDark(r, c)) d += `M${c + margin},${r + margin}h1v1h-1z`;
+  const size = n + margin * 2;
+  return `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 ${size} ${size}" shape-rendering="crispEdges" role="img" aria-label="QR-Code: ${esc(text)}"><rect width="${size}" height="${size}" fill="#fff"/><path d="${d}" fill="#000"/></svg>`;
+}
+const installSteps = () => html`
+  <div class="steps">
+    <div><b>📱 iPhone</b><ol><li>Code mit der Kamera scannen, in <b>Safari</b> öffnen</li><li><b>Teilen</b> ⬆︎ → <b>«Zum Home-Bildschirm»</b></li><li>App vom Home-Bildschirm öffnen, registrieren, Mitteilungen erlauben</li></ol></div>
+    <div><b>🤖 Android</b><ol><li>Code scannen, in <b>Chrome</b> öffnen</li><li><b>«App installieren»</b> (oder Menü ⋮ → «Zum Startbildschirm hinzufügen»)</li><li>App öffnen, registrieren, Benachrichtigungen erlauben</li></ol></div>
+  </div>`;
+
+// Admin: Plakat zum Ausdrucken (A4) + Beamer-Ansicht
+async function viewQrAdmin(main) {
+  const link = appLink();
+  set(main, html`
+    <a href="#/admin" class="small no-print">← Admin</a>
+    <h1 class="no-print" style="margin-top:12px">QR-Code & Plakat</h1>
+    <p class="small muted no-print">Wer den Code scannt, landet auf der App und kann sie zum Home-Bildschirm hinzufügen. Hänge das Plakat beim Eingang und am Info-Point auf oder zeig den Code am ersten Abend auf der Leinwand.</p>
+    ${!S.config?.appUrl && !DEMO ? html`<div class="notice error no-print" style="margin-bottom:12px">⚠️ APP_URL ist in der .env nicht gesetzt – der Code zeigt auf <b>${link}</b>.</div>` : ''}
+    <div class="row no-print" style="gap:8px;margin-bottom:14px;flex-wrap:wrap">
+      <button class="btn primary" data-print>🖨️ Plakat drucken</button>
+      <a class="btn" href="#/qr" target="_blank">📽️ Auf den Beamer</a>
+      <button class="btn" data-png>⬇️ QR als Bild</button>
+      <button class="btn" data-copy>🔗 Link kopieren</button>
+    </div>
+    <div class="poster">
+      <div class="poster-head"><img src="logo.png" alt=""><div><b>JESUS FIRST CAMP</b><span>ICF Youth Zürich · 29.12.–01.01.</span></div></div>
+      <h2 class="poster-title">Hol dir die<br>Camp-App</h2>
+      <p class="poster-sub">Challenges · Stadt Land Youth · Galerie · News</p>
+      <div class="qr-box poster-qr" data-qr></div>
+      <div class="poster-url">${link.replace(/^https?:\/\//, '').replace(/\/$/, '')}</div>
+      ${installSteps()}
+    </div>`);
+  const svg = await qrSvg(link, { level: 'Q' });
+  set($('[data-qr]', main), raw(svg));
+  $('[data-print]', main).onclick = () => window.print();
+  $('[data-copy]', main).onclick = async () => {
+    try { await navigator.clipboard.writeText(link); toast('Link kopiert ✔', 'ok'); } catch { prompt('Link kopieren:', link); }
+  };
+  $('[data-png]', main).onclick = () => busy($('[data-png]', main), async () => {
+    const img = new Image();
+    img.src = 'data:image/svg+xml,' + encodeURIComponent(svg);
+    await img.decode();
+    const c = document.createElement('canvas');
+    c.width = c.height = 1200;
+    const g = c.getContext('2d');
+    g.imageSmoothingEnabled = false;
+    g.drawImage(img, 0, 0, 1200, 1200);
+    const a = document.createElement('a');
+    a.href = c.toDataURL('image/png');
+    a.download = 'jfc-app-qr-code.png';
+    a.click();
+  });
+  return {};
+}
+
+// Vollbild für Leinwand/Handy: nur der Code + kurze Anleitung
+async function viewQrScreen(main) {
+  const link = appLink();
+  set(main, html`
+    <div class="qr-screen">
+      <div class="qr-screen-text">
+        <img src="logo.png" alt="JFC" class="qr-logo">
+        <h1>Hol dir die<br>Camp-App</h1>
+        <p class="qr-url">${link.replace(/^https?:\/\//, '').replace(/\/$/, '')}</p>
+        ${installSteps()}
+      </div>
+      <div class="qr-box qr-screen-code" data-qr></div>
+    </div>`);
+  set($('[data-qr]', main), raw(await qrSvg(link, { level: 'Q' })));
+  return {};
 }
 async function shareCode(g) {
   const link = inviteLink(g);
@@ -745,7 +996,8 @@ async function viewHome(main) {
           <div class="chips" style="margin:12px 0">${g.members.map((m) => html`<span class="chip ${m.id === me.user.id ? 'me' : ''}">${m.name}</span>`)}</div>
           ${g.members.length <= 1 ? html`<p class="small muted">Noch bist du allein – lade deine Smallgroup ein!</p>` : ''}
           <div class="row between"><div><div class="small muted">Code</div><div class="join-code">${g.code}</div></div>
-            <button class="btn ${g.members.length <= 1 ? 'primary' : ''}" data-share>📨 Einladen</button></div>
+            <div class="row" style="gap:6px"><button class="btn" data-invite-qr aria-label="Einladungs-QR-Code zeigen">▦ QR</button>
+            <button class="btn ${g.members.length <= 1 ? 'primary' : ''}" data-share>📨 Einladen</button></div></div>
         </div>`
       : html`
         <form class="card section" id="gf">
@@ -768,6 +1020,7 @@ async function viewHome(main) {
     bindPushPrompt(main, () => load().catch(() => {}));
 
     $('[data-share]', main)?.addEventListener('click', () => shareCode(g));
+    $('[data-invite-qr]', main)?.addEventListener('click', () => inviteQr(g));
     $('[data-switch]', main)?.addEventListener('click', switchGroupModal);
     const gf = $('#gf', main);
     if (gf) {
@@ -864,19 +1117,23 @@ const chTabs = (active) => html`<div class="seg"><a href="#/challenges" class="$
 // Arten intern: official (vom Admin), snapshot (Teilnehmende), photo (Challenge-Einreichung)
 const galleryTile = (p) => html`
   <div class="photo">
-    <img src="${p.thumb}" data-full="${p.url}" data-cap="${p.groupName}" data-kind="${p.kind}" data-photo-id="${p.id}"
+    <img src="${posterOf(p)}" data-full="${p.url}" data-cap="${p.groupName}" data-kind="${p.kind}" data-photo-id="${p.id}" data-video="${p.video ? '1' : ''}"
       data-mine="${p.kind === 'snapshot' && p.userId === S.me?.user.id ? '1' : ''}" loading="lazy" alt=""
       data-sub="${[p.caption || p.challengeTitle, p.by ? `von ${p.by}` : '', fmtDate(p.createdAt)].filter(Boolean).join(' · ')}">
+    ${p.video ? html`<span class="play" aria-label="Video">▶</span>` : ''}
     <span class="by"><b>${p.groupName}</b></span></div>`;
+// Vorschaubild; bei Videos ohne eigenes Vorschaubild ein neutrales Bild statt der Videodatei
+const VIDEO_PLACEHOLDER = 'data:image/svg+xml,' + encodeURIComponent('<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 16 9"><rect width="16" height="9"/></svg>');
+const posterOf = (p) => (p.video && (!p.thumb || p.thumb === p.url) ? VIDEO_PLACEHOLDER : p.thumb || p.url);
 
 // Fotos teilen: Teilnehmende → Schnappschuss, Admin → Foto vom ICF Youth (entscheidet der Server)
 function uploadModal() {
   const official = isAdmin();
   const m = modal(html`
-    <h2>📸 Foto teilen</h2>
+    <h2>📸 Foto/Video teilen</h2>
     <p class="small muted">${official ? 'Erscheint sofort bei allen in der Galerie – mit dem Namen «ICF Youth».'
       : 'Teile deine Camp-Momente – alle sehen sie sofort in der Galerie, mit dem Namen deiner Smallgroup. Deine eigenen Fotos kannst du jederzeit wieder löschen.'}</p>
-    <label class="btn block upload-btn" style="margin-bottom:12px">📷 Fotos auswählen<input type="file" accept="image/*" multiple data-files></label>
+    <label class="btn block upload-btn" style="margin-bottom:12px">📷 Fotos/Videos auswählen<input type="file" accept="image/*,video/*" multiple data-files></label>
     <div class="photos" data-previews style="margin-bottom:12px"></div>
     <label class="field"><span>Bildtext (optional)</span><input class="input" data-caption maxlength="120" placeholder="${official ? 'z.B. Worship Night in The Hall 🔥' : 'z.B. Pizza-Time mit der Smallgroup 🍕'}"></label>
     <div class="row"><button class="btn primary grow" data-send disabled>Hochladen</button><button class="btn grow" data-close>Abbrechen</button></div>
@@ -885,21 +1142,20 @@ function uploadModal() {
   const send = $('[data-send]', m);
   const status = $('[data-status]', m);
   input.onchange = () => {
-    set($('[data-previews]', m), [...input.files].map((f) => html`<div class="photo"><img src="${URL.createObjectURL(f)}" alt=""></div>`));
+    set($('[data-previews]', m), [...input.files].map((f) => isVideoFile(f)
+      ? html`<div class="photo"><video src="${URL.createObjectURL(f)}" muted playsinline preload="metadata"></video><span class="play">▶</span></div>`
+      : html`<div class="photo"><img src="${URL.createObjectURL(f)}" alt=""></div>`));
     send.disabled = !input.files.length;
-    send.textContent = input.files.length > 1 ? `${input.files.length} Fotos hochladen` : 'Hochladen';
+    send.textContent = input.files.length > 1 ? `${input.files.length} Dateien hochladen` : 'Hochladen';
   };
   send.onclick = () => busy(send, async () => {
     const fd = new FormData();
-    status.textContent = 'Bereite Fotos vor …';
-    for (const f of input.files) {
-      fd.append('photos', await shrinkImage(f));
-      fd.append('thumbs', await shrinkImage(f, 480, 0.75));
-    }
-    fd.append('caption', $('[data-caption]', m).value);
-    status.textContent = 'Lade hoch …';
+    status.textContent = 'Bereite vor …';
     try {
-      await api('POST', '/api/gallery', fd);
+      await addMedia(fd, input.files, status);
+      fd.append('caption', $('[data-caption]', m).value);
+      const prog = progressText(input.files);
+      await api('POST', '/api/gallery', fd, { onProgress: (p) => { status.textContent = prog(p); } });
     } catch (e) { status.textContent = ''; throw e; }
     m.remove();
     toast('Geteilt – alle sehen es jetzt 🎉', 'ok');
@@ -947,7 +1203,8 @@ async function viewGallery(main) {
 function photoGrid(photos, { canDelete = false } = {}) {
   if (!photos?.length) return '';
   return html`<div class="photos" data-lb>${photos.map((p) => html`
-    <div class="photo"><img src="${p.thumb || p.url}" data-full="${p.url}" data-cap="${p.by || ''}" loading="lazy" alt="">
+    <div class="photo"><img src="${posterOf(p)}" data-full="${p.url}" data-cap="${p.by || ''}" data-video="${p.video ? '1' : ''}" loading="lazy" alt="">
+      ${p.video ? html`<span class="play" aria-label="Video">▶</span>` : ''}
       ${p.by ? html`<span class="by">${p.by}</span>` : ''}
       ${canDelete ? html`<button class="x" data-del-photo="${p.id}" aria-label="Bild löschen">✕</button>` : ''}</div>`)}</div>`;
 }
@@ -1010,7 +1267,12 @@ async function viewChallenge(main, { id }) {
       <div class="desc">${c.description}</div>
 
       ${isAdmin() ? html`
-        <div class="section adminbar row between"><b>Admin</b><a class="btn sm" href="#/admin/challenge/${c.id}">✏️ Bearbeiten</a></div>
+        <div class="section adminbar row between"><b>Admin</b>
+          <div class="row" style="gap:6px">
+            ${!c.published ? html`<button class="btn sm primary" data-publish>🚀 Freischalten</button>` : ''}
+            <a class="btn sm" href="#/admin/challenge/neu?copy=${c.id}" title="Als Vorlage für eine neue Challenge (z.B. Rätsel für den nächsten Tag)">📄 Duplizieren</a>
+            <a class="btn sm" href="#/admin/challenge/${c.id}">✏️ Bearbeiten</a>
+          </div></div>
         <div class="section"><h3>Einreichungen (${subs.length})</h3>
           ${subs.length ? subs.map((s) => submissionCard(s)) : html`<div class="card empty">Noch keine Einreichungen.</div>`}
         </div>`
@@ -1021,7 +1283,7 @@ async function viewChallenge(main, { id }) {
           ${!hasGroup ? html`<p class="muted">Tritt zuerst einer Smallgroup bei (Home).</p>` : ''}
           ${photoGrid(mine?.photos, { canDelete: !rated })}
           ${hasGroup && !rated && !closed ? html`
-            <label class="btn primary block big upload-btn">📷 Foto hochladen<input type="file" accept="image/*" multiple data-upload></label>
+            <label class="btn primary block big upload-btn">📷 Foto/Video hochladen<input type="file" accept="image/*,video/*" multiple data-upload></label>
             <div class="small muted center" data-upstatus>Alle aus deiner Smallgroup sehen eure Bilder. Bis zur Bewertung könnt ihr Bilder löschen.</div>
             ${mine?.photos.length ? html`
               <label class="field" style="margin:0"><span>Kommentar (optional)</span><textarea class="input" data-comment maxlength="500" placeholder="Was sollen die Leiter wissen?">${mine.comment}</textarea></label>
@@ -1039,14 +1301,12 @@ async function viewChallenge(main, { id }) {
       const label = up.closest('label');
       label.style.opacity = '.5';
       try {
-        status.textContent = `Bereite ${plural(files.length, 'Bild', 'Bilder')} vor…`;
+        status.textContent = `Bereite ${plural(files.length, 'Datei', 'Dateien')} vor…`;
         const fd = new FormData();
-        for (const f of files) {
-          fd.append('photos', await shrinkImage(f));
-          fd.append('thumbs', await shrinkImage(f, 480, 0.75));
-        }
-        status.textContent = 'Lade hoch…';
-        await api('POST', `/api/challenges/${id}/photos`, fd);
+        await addMedia(fd, files, status);
+        const prog = progressText(files);
+        await api('POST', `/api/challenges/${id}/photos`, fd, { onProgress: (p) => { status.textContent = prog(p); } });
+        status.textContent = '';
         toast('Hochgeladen 🎉', 'ok');
         await load();
       } catch (e) { fail(e); status.textContent = ''; }
@@ -1057,6 +1317,24 @@ async function viewChallenge(main, { id }) {
       await api('PUT', `/api/challenges/${id}/comment`, { comment: $('[data-comment]', main).value });
       toast('Gespeichert ✔', 'ok');
     });
+    const pub = $('[data-publish]', main);
+    if (pub) pub.onclick = () => {
+      const m = modal(html`
+        <h2>🚀 «${c.title}» freischalten</h2>
+        <p class="small muted">Danach sehen alle Smallgroups die Challenge und können Fotos/Videos hochladen.</p>
+        <label class="check" style="margin-bottom:8px"><input type="checkbox" name="announce" checked> <span>📢 Auf der Startseite ankündigen</span></label>
+        <label class="check" style="margin-bottom:14px"><input type="checkbox" name="push" checked> <span>🔔 Push-Benachrichtigung an alle senden</span></label>
+        <div class="row" style="gap:8px"><button class="btn primary" data-go>Freischalten</button><button class="btn" data-close>Abbrechen</button></div>`);
+      const goBtn = $('[data-go]', m);
+      goBtn.onclick = () => busy(goBtn, async () => {
+        const res = await api('POST', `/api/admin/challenges/${c.id}/publish`, {
+          announce: $('[name=announce]', m).checked, push: $('[name=push]', m).checked,
+        });
+        m.remove();
+        toast(`Freigeschaltet 🎉${pushInfo(res.push)}`, 'ok');
+        await load();
+      });
+    };
   }
   await load();
   return { onRefresh: (t) => ['challenges', 'points'].includes(t) && load().catch(() => {}) };
@@ -1113,10 +1391,17 @@ async function viewLeaderboard(main) {
    Admin
    ========================================================= */
 async function viewAdmin(main) {
-  const [pending, groups] = await Promise.all([api('GET', '/api/admin/submissions?pending=1'), api('GET', '/api/admin/groups')]);
+  const [pending, groups, st] = await Promise.all([api('GET', '/api/admin/submissions?pending=1'), api('GET', '/api/admin/groups'),
+    api('GET', '/api/admin/status').catch(() => null)]);
   const users = groups.groups.reduce((n, g) => n + g.users.length, 0) + groups.loose.filter((u) => u.role === 'user').length;
+  const gb = (m) => (m >= 1024 ? `${(m / 1024).toFixed(1)} GB` : `${m} MB`);
   set(main, html`
     <h1>Admin</h1>
+    ${st ? html`<div class="card status-line small">
+      <span>🟢 <b>${st.people}</b> ${st.people === 1 ? 'Person' : 'Personen'} gerade in der App</span>
+      <span>🔔 Push bei <b>${st.push.people}</b> von ${users}</span>
+      ${st.uploadsMb !== null ? html`<span>💾 ${gb(st.uploadsMb)} Fotos & Videos${st.freeMb !== null ? html` · <span class="${st.freeMb < 2048 ? 'warn-text' : ''}">${gb(st.freeMb)} frei</span>` : ''}</span>` : ''}
+    </div>` : ''}
     <div class="tiles">
       <a class="card tile" href="#/admin/ankuendigungen"><span class="ic">📢</span><b>Ankündigungen</b><span class="muted">Quick-Events & News, mit oder ohne Push</span></a>
       <a class="card tile" href="#/admin/challenge/neu"><span class="ic">➕</span><b>Neue Challenge</b><span class="muted">Titel, Beschrieb, Punkte, Bild, Deadline</span></a>
@@ -1125,6 +1410,7 @@ async function viewAdmin(main) {
       <a class="card tile" href="#/admin/punkte"><span class="ic">⭐</span><b>Bonuspunkte</b><span class="muted">Zusatz-Challenges & Korrekturen</span></a>
       <a class="card tile" href="#/admin/gruppen"><span class="ic">👥</span><b>Smallgroups</b><span class="muted">${plural(groups.groups.length, 'Gruppe', 'Gruppen')} · ${plural(users, 'Person', 'Personen')}</span></a>
       <a class="card tile" href="#/beamer" target="_blank"><span class="ic">📽️</span><b>Beamer-Ansicht</b><span class="muted">Für die Leinwand in der Halle</span></a>
+      <a class="card tile" href="#/admin/qr"><span class="ic">📲</span><b>QR-Code & Plakat</b><span class="muted">App installieren: drucken oder auf den Beamer</span></a>
       <a class="card tile" href="#/galerie"><span class="ic">🖼️</span><b>Galerie</b><span class="muted">Alle Fotos – unpassende kannst du löschen</span></a>
     </div>
     <div class="section card">
@@ -1137,10 +1423,19 @@ async function viewAdmin(main) {
 
 async function viewChallengeEdit(main, params) {
   const editing = !!params.id;
-  const c = editing ? (await api('GET', `/api/challenges/${params.id}`)).challenge : { title: '', description: '', points: 50, published: 1 };
+  const copyId = !editing && params.query?.get('copy');
+  let c = { title: '', description: '', points: 50, published: 1 };
+  if (editing) c = (await api('GET', `/api/challenges/${params.id}`)).challenge;
+  else if (copyId) {
+    // Vorlage: Texte und Punkte übernehmen, neues Titelbild, Deadline leer (z.B. Rätsel für den nächsten Tag)
+    const src = (await api('GET', `/api/challenges/${copyId}`)).challenge;
+    c = { title: src.title, description: src.description, points: src.points, published: src.published };
+  }
+  const announceDefault = !editing || !c.published; // Neue Challenge oder Entwurf → beim Freischalten melden
   set(main, html`
     <a href="#/challenges" class="small">← Challenges</a>
-    <h1 style="margin-top:12px">${editing ? 'Challenge bearbeiten' : 'Neue Challenge'}</h1>
+    <h1 style="margin-top:12px">${editing ? 'Challenge bearbeiten' : copyId ? 'Challenge duplizieren' : 'Neue Challenge'}</h1>
+    ${copyId ? html`<p class="small muted">Texte und Punkte sind übernommen. Passe z.B. den Titel an («… · 31.12.») und setze die Deadline.</p>` : ''}
     <form id="f" class="card">
       <label class="field"><span>Titel</span><input class="input" name="title" required maxlength="80" value="${c.title}" placeholder="z.B. Smallgroup-Selfie mit einem Leiter"></label>
       <label class="field"><span>Beschreibung / Infos</span><textarea class="input" name="description" maxlength="4000" placeholder="Was ist zu tun? Regeln, Tipps, Bibelvers …">${c.description}</textarea></label>
@@ -1158,9 +1453,9 @@ async function viewChallengeEdit(main, params) {
       </div>
       <label class="check" style="margin-bottom:10px"><input type="checkbox" name="published" ${c.published ? 'checked' : ''}> <span>Für alle sichtbar (sonst Entwurf)</span></label>
       <div class="adminbar" style="margin-bottom:16px;padding:12px">
-        <label class="check" style="margin-bottom:8px"><input type="checkbox" name="announce" ${editing ? '' : 'checked'}> <span>📢 Auf der Startseite ankündigen</span></label>
-        <label class="check"><input type="checkbox" name="push" ${editing ? '' : 'checked'}> <span>🔔 Push-Benachrichtigung an alle senden</span></label>
-        ${editing ? html`<p class="small muted" style="margin:8px 0 0">Nur ankreuzen, wenn du die Änderung nochmals melden willst.</p>` : ''}
+        <label class="check" style="margin-bottom:8px"><input type="checkbox" name="announce" ${announceDefault ? 'checked' : ''}> <span>📢 Auf der Startseite ankündigen</span></label>
+        <label class="check"><input type="checkbox" name="push" ${announceDefault ? 'checked' : ''}> <span>🔔 Push-Benachrichtigung an alle senden</span></label>
+        <p class="small muted" style="margin:8px 0 0">${editing && c.published ? 'Nur ankreuzen, wenn du die Änderung nochmals melden willst.' : 'Wird gemeldet, sobald die Challenge für alle sichtbar ist.'}</p>
       </div>
       <button class="btn primary block big">${editing ? 'Speichern' : 'Challenge erstellen'}</button>
     </form>

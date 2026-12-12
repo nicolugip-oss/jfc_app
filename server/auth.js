@@ -15,6 +15,20 @@ export function hashPassword(pw) {
   return `scrypt$${salt}$${hash}`;
 }
 
+// Asynchron (im Hintergrund-Thread), damit viele Logins gleichzeitig Spiel & Live-Updates nicht ausbremsen
+const scryptAsync = (pw, salt) => new Promise((resolve, reject) => crypto.scrypt(pw, salt, 64, (e, key) => (e ? reject(e) : resolve(key))));
+export async function hashPasswordAsync(pw) {
+  const salt = crypto.randomBytes(16).toString('hex');
+  return `scrypt$${salt}$${(await scryptAsync(pw, salt)).toString('hex')}`;
+}
+export async function verifyPasswordAsync(pw, stored) {
+  const [, salt, hash] = String(stored).split('$');
+  if (!salt || !hash) return false;
+  const a = Buffer.from(hash, 'hex');
+  const b = await scryptAsync(pw, salt);
+  return a.length === b.length && crypto.timingSafeEqual(a, b);
+}
+
 export function verifyPassword(pw, stored) {
   const [, salt, hash] = String(stored).split('$');
   if (!salt || !hash) return false;

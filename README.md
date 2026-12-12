@@ -23,17 +23,19 @@ Für das echte Camp, mit allen Handys live verbunden und mit Mails, braucht es d
 
 **Für alle**
 - **Registrieren mit E-Mail.** Danach kommt eine Bestätigungs-Mail, und erst mit dem Link darin ist das Konto aktiv. Bei der Registrierung erstellt man eine Smallgroup oder tritt einer bei.
-- **Smallgroup einladen:** Die Person, welche die Smallgroup erstellt hat, teilt einen **Einladungslink** (z.B. per WhatsApp). Wer den Link öffnet und sich registriert, landet direkt in der richtigen Gruppe. Den 5-stelligen Code kann man auch eintippen.
+- **Smallgroup einladen:** Die Person, welche die Smallgroup erstellt hat, teilt einen **Einladungslink** (z.B. per WhatsApp) oder zeigt den **Einladungs-QR-Code** auf dem Handy. Wer ihn öffnet bzw. scannt und sich registriert, landet direkt in der richtigen Gruppe. Den 5-stelligen Code kann man auch eintippen.
 - **Passwort vergessen:** Ein Link per Mail ist 2 Stunden gültig.
-- **Challenges** ansehen und **Fotos hochladen**. Die Fotos werden automatisch verkleinert, und es wird zusätzlich ein kleines Vorschaubild erstellt.
+- **Challenges** ansehen und **Fotos oder Videos hochladen** (z.B. für „Camp News“). Fotos werden automatisch verkleinert. Videos bis 200 MB gehen unverändert hoch, mit Fortschrittsanzeige und einem Vorschaubild. Wird eine Einreichung bewertet, bekommt die Smallgroup eine Meldung in der App und per Push.
 - **Ankündigungen** oben auf der Startseite: Quick-Events (z.B. „Ping Pong Battle gegen ICF München“ mit Zeit und Ort), News und neue Challenges.
 - **Push-Benachrichtigungen:** Mit „Aktivieren“ auf der Startseite einschalten, dann kommen Ankündigungen auch bei geschlossener App. Auf Android geht das direkt, auf dem iPhone ab iOS 16.4, wenn die App vorher zum Home-Bildschirm hinzugefügt wurde.
-- **Galerie:** ein Ort für alle Fotos aus dem Camp, neuste zuerst. Jedes Foto ist mit dem Namen der Smallgroup beschriftet (Fotos des Teams mit „ICF Youth“). Unter „Foto teilen“ lädt man Fotos mit Bildtext hoch, die eigenen kann man wieder löschen. Ein Foto lässt sich gross anzeigen, und man kann durch die Fotos wischen.
-- **Live:** Lädt jemand ein Foto hoch, sehen es alle anderen sofort. Sie bekommen einen Hinweis, und Galerie und Startseite aktualisieren sich von selbst.
+- **Galerie:** ein Ort für alle Fotos und Videos aus dem Camp, neuste zuerst. Videos haben ein ▶ und spielen direkt in der App. Jedes Foto ist mit dem Namen der Smallgroup beschriftet (Fotos des Teams mit „ICF Youth“). Unter „Foto teilen“ lädt man Fotos mit Bildtext hoch, die eigenen kann man wieder löschen. Ein Foto lässt sich gross anzeigen, und man kann durch die Fotos wischen.
+- **Live:** Lädt jemand ein Foto hoch, sehen es alle anderen sofort. Sie bekommen einen Hinweis, und Galerie und Startseite aktualisieren sich von selbst. Nach einem Funkloch oder wenn das Handy gesperrt war, lädt die App beim Zurückkommen automatisch nach.
+- **App installieren:** Wer die Seite im Browser öffnet, sieht auf der Login-Seite die Anleitung (iPhone) bzw. einen „Installieren“-Knopf (Android).
 - **Rangliste** mit Aufschlüsselung nach Challenges, Spiel und Bonus
 - **Stadt Land Youth** live mitspielen. Alle aus der Smallgroup können gleichzeitig auf ihren Handys mittippen.
 
 **Für Admins** (ein gemeinsames Admin-Konto, mehrere Leute können gleichzeitig eingeloggt sein)
+- **Die 6 Camp-Challenges sind schon drin:** Camp News, No Talent Talent Show, Kreuzworträtsel des Tages, Wer bin ich-Rätsel, Black Story (Bible Edition), Rainbow Hunt. Sie werden beim allerersten Start als **Entwürfe** angelegt, mit Titelbild (`server/challenge-presets.js`, Bilder in `server/presets/`). Mit **„🚀 Freischalten“** gehen sie im richtigen Moment live, auf Wunsch mit Ankündigung und Push. Mit **„📄 Duplizieren“** wird z.B. das Kreuzworträtsel für den nächsten Tag kopiert.
 - Challenges erstellen und bearbeiten: Titel, Beschreibung, Punkte, Titelbild, Deadline, Entwurf/sichtbar. Das **Titelbild wird automatisch im JFC-Stil** aus dem Titel erzeugt (`public/cover.js`, mit mehreren Varianten). Ein eigenes Foto geht auch.
 - Einreichungen bewerten
 - **Bonuspunkte** an eine oder mehrere Smallgroups vergeben (z.B. für eine Zusatz-Challenge). Negative Punkte sind auch möglich.
@@ -44,6 +46,8 @@ Für das echte Camp, mit allen Handys live verbunden und mit Mails, braucht es d
 - Rangliste verstecken, z.B. für die grosse Auflösung am Schluss
 - Stadt Land Youth steuern (siehe unten)
 - **Beamer-Ansicht** (`/#/beamer`) für die Leinwand: Lobby, Buchstabe mit Countdown, Live-Fortschritt, STOPP, Antworten, Spielstand
+- **QR-Code & Plakat** (Admin → QR-Code & Plakat): A4-Plakat zum Ausdrucken mit QR-Code und Installationsanleitung für iPhone und Android, Vollbild-QR für den Beamer (`/#/qr`) und den QR-Code als Bild. Der Code zeigt auf `APP_URL`.
+- **Live-Status** im Admin-Bereich: wie viele Personen gerade in der App sind, wie viele Push aktiviert haben, wie viel Speicher Fotos und Videos brauchen und wie viel noch frei ist.
 
 ## Stadt Land Youth: Ablauf
 
@@ -58,17 +62,27 @@ Für das echte Camp, mit allen Handys live verbunden und mit Mails, braucht es d
 6. Sobald **eine Gruppe alles ausgefüllt hat und STOPP drückt, ist für alle Schluss**.
 7. Der Admin sieht alle Antworten mit einem **Punktevorschlag**: 20 = als einzige Gruppe, 10 = einzigartig, 5 = doppelt, 0 = leer oder falscher Buchstabe. Er kann jede Antwort per Tipp ändern und vergibt dann die Punkte.
 
-## Go-Live-Checkliste
+## Go-Live-Checkliste (für ca. 170 Personen)
 
-1. **Server:** ein Linux-Server (Ubuntu/Debian), auf dem die Ports 80 und 443 frei sind. Ein kleiner VPS reicht (1 CPU, 1–2 GB RAM). Für die Fotos sollten mindestens 10 GB frei sein.
-2. **Domain:** z.B. `jfc.icf-youth.ch`. Ein DNS-Eintrag (A-Record) muss auf die IP des Servers zeigen.
-3. **Mail:** Zugangsdaten für einen Mail-Account, über den die Bestätigungs-Mails rausgehen (SMTP-Server, Port, Benutzer, Passwort).
+**Was es braucht**
+1. **Server:** ein Linux-Server (Ubuntu/Debian) mit Docker, Ports 80 und 443 frei. Für 170 Personen reicht ein kleiner VPS: **2 CPU, 2 GB RAM**. Wegen der Videos sollten **mindestens 40 GB Speicher** frei sein. Der Lasttest unten lief mit gut 200 MB RAM.
+2. **Domain:** z.B. `app.jesusfirst.ch`. Ein DNS-Eintrag (A-Record) muss auf die IP des Servers zeigen. Das HTTPS-Zertifikat holt Caddy automatisch. Ohne HTTPS gibt es keine Push-Nachrichten und keine Installation aufs Handy.
+3. **Mail (SMTP):** ein Postfach, z.B. `noreply@…` auf eurer Domain. Es muss **mindestens 300 Mails pro Tag** versenden dürfen (Bestätigungen plus „Passwort vergessen“). Die Zugangsdaten trägt ihr selbst in die `.env` auf dem Server ein. SPF/DKIM für die Domain helfen, dass die Mails nicht im Spam landen.
+
+**Ablauf**
 4. **Installieren:** siehe unten, ein Befehl auf dem Server.
-5. **Test:** Admin-Login, eine Challenge erstellen, mit 2–3 Handys registrieren, ein Foto hochladen, eine Runde Stadt Land Youth spielen.
-6. **Challenges erfassen** im Admin-Bereich. Das Titelbild wird automatisch im JFC-Stil erzeugt, ein eigenes Foto geht auch.
-7. **Link verteilen:** Alle öffnen die Adresse und legen die App auf den Homescreen. Wer eine Smallgroup erstellt, schickt den anderen den Einladungslink.
+5. **Test mit dem Leiterteam:** Admin-Login, eine Challenge freischalten, mit ein paar Handys (iPhone und Android) registrieren, Push aktivieren, ein Foto und ein Video hochladen, eine Runde Stadt Land Youth spielen.
+6. **Vor dem Camp registrieren lassen:** Link oder QR-Code ein paar Tage vorher an die Smallgroup-Leiter schicken. Sie erstellen ihre Smallgroup und laden ihre Leute mit dem Einladungslink bzw. Einladungs-QR ein. So kommen die Bestätigungs-Mails nicht alle gleichzeitig am ersten Abend.
+7. **Im Camp:** Plakat (Admin → QR-Code & Plakat) beim Eingang und Info-Point aufhängen, am ersten Abend den QR-Code auf den Beamer. Challenges im richtigen Moment freischalten (mit Push). Eine Person mit Zugang zum Server sollte erreichbar sein.
 
-## Auf dem eigenen Server betreiben
+**Was die App bei 170 Personen aushält** (Lasttest mit 170 simulierten Handys, 34 Smallgroups)
+- 170 Registrierungen gleichzeitig: in 1,5 s erledigt, ohne Fehler
+- 170 Handys dauerhaft live verbunden
+- Push an alle 170 Geräte: nach 0,8 s verschickt
+- 34 Smallgroups laden gleichzeitig Fotos hoch (je 0,15 s). Die Live-Meldungen werden gebündelt: pro Handy 2 statt 68 Neuladevorgänge.
+- Stadt Land Youth mit 68 schreibenden Handys und 102 Zuschauenden: STOPP kommt bei allen 170 innert 5 ms an
+
+## Auf dem eigenen Server betreiben## Auf dem eigenen Server betreiben
 
 ### Variante A: Installationsskript (empfohlen)
 
@@ -130,6 +144,8 @@ Damit die App nach einem Neustart des Servers automatisch wieder startet, brauch
 | `EMAIL_VERIFICATION` | `off` = Konten sind ohne Mail-Bestätigung sofort aktiv (Notfall-Schalter) |
 | `VAPID_PUBLIC_KEY`, `VAPID_PRIVATE_KEY` | Optional: eigene Schlüssel für Push. Ohne Angabe werden sie beim ersten Start erzeugt und in der Datenbank gespeichert. Push funktioniert nur über HTTPS. |
 | `REGISTRATION_CODE` | Optionaler Camp-Code, ohne den man sich nicht registrieren kann |
+| `MAX_VIDEO_MB` | Maximale Grösse pro Video in MB (Standard `200`) |
+| `PRESET_CHALLENGES` | `off` = die 6 Camp-Challenges beim ersten Start nicht anlegen |
 | `DATA_DIR`, `PORT` | Datenordner (Standard `./data`) und Port (Standard `3000`) |
 
 Ohne SMTP-Einstellungen werden die Mails nur in der Server-Konsole ausgegeben (zum Testen). Im Admin-Bereich erscheint dann ein Hinweis, und neue Konten können dort von Hand freigeschaltet werden.
@@ -147,10 +163,13 @@ Farben stehen oben in `public/style.css`. Das Logo liegt in `public/logo.png`, d
 - `server/game.js`: Spiellogik von Stadt Land Youth. Der Server bestimmt Buchstabe, Zeiten und STOPP.
 - `server/mail.js`: Mailversand (Bestätigung, Passwort zurücksetzen)
 - `server/db.js`: SQLite-Datenbank (in Node.js eingebaut, nichts zu installieren)
+- `server/push.js`: Web Push (höchstens 25 Nachrichten gleichzeitig, abgelaufene Abos werden entfernt)
+- `server/challenge-presets.js`, `server/seed.js`: die festen Camp-Challenges
+- `public/vendor/qrcode.js`: QR-Code-Generator (Kazuhiko Arase, MIT-Lizenz)
 - `public/`: Frontend ohne Build-Schritt (`app.js`, `style.css`)
 
 Sicherheit:
-- Passwörter werden mit scrypt gehasht.
+- Passwörter werden mit scrypt gehasht, im Hintergrund-Thread. So bremsen viele Logins gleichzeitig das Spiel nicht aus.
 - Die Links in den Mails sind einmalig gültig, in der Datenbank liegt nur ihr Hash.
 - Fotos sind nur für eingeloggte Personen abrufbar.
 - Login-Versuche und Mailversand werden pro E-Mail-Adresse gebremst. Das ist wichtig, weil im Camp-WLAN alle dieselbe IP haben.

@@ -383,6 +383,124 @@ const SCENES = {
       g.restore();
     }
   },
+
+  // Camp News – Nachrichtenstudio mit Moderationstisch und Bauchbinde
+  news(g, r) {
+    g.fillStyle = '#060606';
+    g.fillRect(0, 0, W, H);
+    beams(g, r, 3);
+    differenceSwoosh(g, r);
+    g.fillStyle = '#000';
+    for (const x of [W * 0.36, W * 0.62]) bust(g, x, H * 0.66, 230, 0);
+    g.fillStyle = '#e8e8e8';
+    g.beginPath();
+    g.moveTo(W * 0.12, H * 0.6); g.lineTo(W * 0.88, H * 0.6); g.lineTo(W * 0.8, H * 0.8); g.lineTo(W * 0.2, H * 0.8);
+    g.closePath();
+    g.fill();
+    g.fillStyle = '#000';
+    g.font = 'italic 900 44px Archivo, Arial, sans-serif';
+    g.textAlign = 'center';
+    g.fillText('JFC', W / 2, H * 0.73);
+    g.textAlign = 'left';
+    g.fillStyle = '#fff';
+    g.fillRect(0, H * 0.82, W * 0.72, 86);
+    g.fillStyle = '#000';
+    g.font = 'italic 900 54px Archivo, Arial, sans-serif';
+    g.fillText('CAMP NEWS', 40, H * 0.82 + 62);
+    g.strokeStyle = '#fff';
+    g.lineWidth = 4;
+    g.strokeRect(W - 170, 40, 130, 56);
+    g.fillStyle = '#fff';
+    g.font = 'italic 900 34px Archivo, Arial, sans-serif';
+    g.fillText('LIVE', W - 150, 80);
+  },
+
+  // Rainbow Hunt – sieben Gegenstände in Regenbogenfarben nebeneinander
+  rainbow(g, r) {
+    g.fillStyle = '#2b2b2b';
+    g.fillRect(0, 0, W, H);
+    for (let i = 0; i < 40; i++) { // Holzmaserung
+      g.fillStyle = `rgba(255,255,255,${0.015 + r() * 0.03})`;
+      g.fillRect(0, r() * H, W, 2 + r() * 6);
+    }
+    const colors = ['#e53935', '#fb8c00', '#fdd835', '#43a047', '#1e88e5', '#3949ab', '#8e24aa'];
+    const step = W / 8;
+    colors.forEach((col, i) => {
+      const x = step * (i + 1) + (r() - 0.5) * 20;
+      const y = H * 0.52 + (r() - 0.5) * 60;
+      const s = 70 + r() * 20;
+      g.fillStyle = 'rgba(0,0,0,.45)';
+      g.beginPath();
+      g.ellipse(x + 10, y + s * 0.95, s * 0.8, s * 0.22, 0, 0, Math.PI * 2);
+      g.fill();
+      g.fillStyle = col;
+      g.beginPath();
+      const shape = i % 4;
+      if (shape === 0) g.arc(x, y, s * 0.75, 0, Math.PI * 2);
+      else if (shape === 1) g.roundRect(x - s * 0.55, y - s, s * 1.1, s * 1.9, 16);
+      else if (shape === 2) g.ellipse(x, y, s * 0.5, s * 0.95, (r() - 0.5) * 0.6, 0, Math.PI * 2);
+      else g.roundRect(x - s * 0.6, y - s * 0.7, s * 1.2, s * 1.5, 30);
+      g.fill();
+      g.fillStyle = 'rgba(255,255,255,.28)';
+      g.beginPath();
+      g.ellipse(x - s * 0.25, y - s * 0.35, s * 0.14, s * 0.3, -0.5, 0, Math.PI * 2);
+      g.fill();
+    });
+  },
+
+  // Kreuzworträtsel – ausgefülltes Blatt auf dem Tisch
+  crossword(g, r) {
+    g.fillStyle = '#1a1a1a';
+    g.fillRect(0, 0, W, H);
+    g.save();
+    g.translate(W / 2, H / 2);
+    g.rotate((r() - 0.5) * 0.12);
+    g.fillStyle = 'rgba(0,0,0,.5)';
+    g.fillRect(-372, -392, 760, 800);
+    g.fillStyle = '#f4f2ec';
+    g.fillRect(-380, -400, 760, 800);
+    g.fillStyle = '#111';
+    g.font = 'italic 900 34px Archivo, Arial, sans-serif';
+    g.fillText('KREUZWORTRÄTSEL DES TAGES', -340, -342);
+    const cols = 11;
+    const rows = 9;
+    const cell = 56;
+    const ox = -cols * cell / 2;
+    const oy = -290;
+    const word = 'HOFFNUNG';
+    const letters = 'ABDEGHILMNORSTUJ';
+    for (let y = 0; y < rows; y++) {
+      for (let x = 0; x < cols; x++) {
+        const px = ox + x * cell;
+        const py = oy + y * cell;
+        const solution = y === 4 && x >= 1 && x <= 8;
+        const black = !solution && r() < 0.22;
+        g.fillStyle = black ? '#111' : solution ? '#d9d9d9' : '#fff';
+        g.fillRect(px, py, cell, cell);
+        g.strokeStyle = '#111';
+        g.lineWidth = 2;
+        g.strokeRect(px, py, cell, cell);
+        if (!black && (solution || r() < 0.8)) {
+          g.fillStyle = '#1d3b8f';
+          g.font = 'italic 700 34px Archivo, Arial, sans-serif';
+          g.textAlign = 'center';
+          g.fillText(solution ? word[x - 1] : letters[Math.floor(r() * letters.length)], px + cell / 2, py + cell * 0.72);
+          g.textAlign = 'left';
+        }
+      }
+    }
+    g.restore();
+    g.save(); // Stift
+    g.translate(W * 0.8, H * 0.78);
+    g.rotate(-0.7);
+    g.fillStyle = '#e0e0e0';
+    g.fillRect(-160, -12, 300, 24);
+    g.fillStyle = '#111';
+    g.beginPath();
+    g.moveTo(140, -12); g.lineTo(180, 0); g.lineTo(140, 12);
+    g.fill();
+    g.restore();
+  },
 };
 
 /** Erzeugt ein Bild (1200×900) + Vorschaubild als JPEG-Blobs. */
