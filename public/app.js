@@ -1162,7 +1162,8 @@ function uploadModal() {
   });
 }
 
-// Galerie: ein Ort für alle Fotos aus dem Camp (neuste zuerst), jedes mit dem Namen der Smallgroup
+// Galerie: selbst geteilte Fotos & Videos (neuste zuerst), jedes mit dem Namen der Smallgroup.
+// Challenge-Einreichungen erscheinen hier nicht – die sieht man bei der jeweiligen Challenge.
 async function viewGallery(main) {
   let photos = [];
   let more = false;

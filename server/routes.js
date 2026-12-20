@@ -388,7 +388,6 @@ export function apiRouter({ io, game }) {
       throw e;
     }
     refresh('submissions');
-    refresh('gallery');
     // Live-Hinweis an alle: "Davids Crew hat ein neues Foto hochgeladen"
     const info = one('SELECT g.name AS groupName, c.title AS challengeTitle FROM groups g, challenges c WHERE g.id = ? AND c.id = ?',
       req.user.group_id, int(req.params.id));
@@ -414,21 +413,21 @@ export function apiRouter({ io, game }) {
     removeFile(p.file);
     removeFile(p.thumb);
     refresh('submissions');
-    refresh('gallery');
     res.json({ ok: true });
   });
 
-  // Galerie: alle Fotos, neuste zuerst. Drei Arten (kind):
+  // Galerie: selbst geteilte Fotos, neuste zuerst. Arten (kind):
   //   official = vom ICF-Youth-Team, snapshot = Schnappschuss von Teilnehmenden, photo = Challenge-Foto
+  //   Standard (?source=gallery): nur official + snapshot – Challenge-Fotos landen NICHT automatisch in der Galerie.
   //   ?source=all|official|snapshots|challenges|community (= Schnappschüsse + Challenge-Fotos), ?challenge=ID
   //   ?before=<createdAt>:<kind>:<id> → nächste Seite
   r.get('/gallery', requireUser, (req, res) => {
     const admin = req.user.role === 'admin';
     const challenge = int(req.query.challenge);
-    let source = challenge ? 'challenges' : String(req.query.source || 'all');
+    let source = challenge ? 'challenges' : String(req.query.source || 'gallery');
     if (source === 'groups') source = 'community'; // alter Name
-    const wantOfficial = ['all', 'official'].includes(source);
-    const wantSnapshots = ['all', 'snapshots', 'community'].includes(source);
+    const wantOfficial = ['gallery', 'all', 'official'].includes(source);
+    const wantSnapshots = ['gallery', 'all', 'snapshots', 'community'].includes(source);
     const wantChallenges = ['all', 'challenges', 'community'].includes(source);
     const parts = [];
     const params = [];

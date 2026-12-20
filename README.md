@@ -28,7 +28,7 @@ Für das echte Camp, mit allen Handys live verbunden und mit Mails, braucht es d
 - **Challenges** ansehen und **Fotos oder Videos hochladen** (z.B. für „Camp News“). Fotos werden automatisch verkleinert. Videos bis 200 MB gehen unverändert hoch, mit Fortschrittsanzeige und einem Vorschaubild. Wird eine Einreichung bewertet, bekommt die Smallgroup eine Meldung in der App und per Push.
 - **Ankündigungen** oben auf der Startseite: Quick-Events (z.B. „Ping Pong Battle gegen ICF München“ mit Zeit und Ort), News und neue Challenges.
 - **Push-Benachrichtigungen:** Mit „Aktivieren“ auf der Startseite einschalten, dann kommen Ankündigungen auch bei geschlossener App. Auf Android geht das direkt, auf dem iPhone ab iOS 16.4, wenn die App vorher zum Home-Bildschirm hinzugefügt wurde.
-- **Galerie:** ein Ort für alle Fotos und Videos aus dem Camp, neuste zuerst. Videos haben ein ▶ und spielen direkt in der App. Jedes Foto ist mit dem Namen der Smallgroup beschriftet (Fotos des Teams mit „ICF Youth“). Unter „Foto teilen“ lädt man Fotos mit Bildtext hoch, die eigenen kann man wieder löschen. Ein Foto lässt sich gross anzeigen, und man kann durch die Fotos wischen.
+- **Galerie:** Fotos und Videos, die jemand selbst unter „Foto teilen“ hochlädt, neuste zuerst. Challenge-Einreichungen erscheinen nicht automatisch in der Galerie, sie bleiben bei der jeweiligen Challenge. Videos haben ein ▶ und spielen direkt in der App. Jedes Foto ist mit dem Namen der Smallgroup beschriftet (Fotos des Teams mit „ICF Youth“). Unter „Foto teilen“ lädt man Fotos mit Bildtext hoch, die eigenen kann man wieder löschen. Ein Foto lässt sich gross anzeigen, und man kann durch die Fotos wischen.
 - **Live:** Lädt jemand ein Foto hoch, sehen es alle anderen sofort. Sie bekommen einen Hinweis, und Galerie und Startseite aktualisieren sich von selbst. Nach einem Funkloch oder wenn das Handy gesperrt war, lädt die App beim Zurückkommen automatisch nach.
 - **App installieren:** Wer die Seite im Browser öffnet, sieht auf der Login-Seite die Anleitung (iPhone) bzw. einen „Installieren“-Knopf (Android).
 - **Rangliste** mit Aufschlüsselung nach Challenges, Spiel und Bonus
@@ -42,7 +42,7 @@ Für das echte Camp, mit allen Handys live verbunden und mit Mails, braucht es d
 - Smallgroups verwalten: vorab erstellen, umbenennen, Leute verschieben, Passwort setzen, **Konten manuell freischalten** (falls eine Mail nicht ankommt)
 - **Ankündigungen & Quick-Events** erstellen (Admin → Ankündigungen): Titel, Text, bei Quick-Events auch Zeit und Ort. Pro Ankündigung entscheidest du, ob eine **Push-Benachrichtigung** rausgeht. Beim Erstellen einer Challenge kannst du sie ebenfalls ankündigen und per Push melden.
 - Fotos in der Galerie teilen, sie erscheinen mit dem Namen „ICF Youth“.
-- **Jedes Foto löschen** (Challenge-Fotos, Schnappschüsse, ICF-Fotos): in der Galerie antippen und dann „Löschen“ wählen. Das Foto verschwindet sofort bei allen.
+- **Jedes Foto löschen:** Fotos in der Galerie antippen und „Löschen“ wählen. Challenge-Fotos löschst du bei der Challenge bzw. unter „Bewerten“ mit dem ✕. Das Foto verschwindet sofort bei allen.
 - Rangliste verstecken, z.B. für die grosse Auflösung am Schluss
 - Stadt Land Youth steuern (siehe unten)
 - **Beamer-Ansicht** (`/#/beamer`) für die Leinwand: Lobby, Buchstabe mit Countdown, Live-Fortschritt, STOPP, Antworten, Spielstand
