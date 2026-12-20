@@ -9,7 +9,7 @@ import {
   HttpError, hashPassword, hashPasswordAsync, verifyPasswordAsync, createSession, destroySession,
   requireUser, requireAdmin, createToken, consumeToken, limit,
 } from './auth.js';
-import { verifyMail, resetMail, mailConfigured } from './mail.js';
+import { verifyMail, resetMail, sendMail, checkMail, mailConfigured } from './mail.js';
 import { DEFAULT_CATEGORIES, DEFAULT_LETTERS } from './game.js';
 import { initPush, pushPublicKey, allowedEndpoint, sendPush } from './push.js';
 
@@ -137,6 +137,10 @@ async function sendVerification(req, user) {
   const token = createToken(user.id, 'verify', VERIFY_TTL);
   await verifyMail(user.username, user.display_name, `${appUrl(req)}/bestaetigen/${token}`);
 }
+// Mail ging nicht raus → verständliche Meldung statt «Serverfehler» (Grund steht im Log)
+const mailDown = () => {
+  throw new HttpError(503, 'Die Mail konnte gerade nicht gesendet werden. Versuch es in ein paar Minuten nochmals – oder melde dich beim Camp-Team, es kann dein Konto auch direkt freischalten.');
+};
 
 // Zeit für Push-Texte, in Schweizer Zeit
 const fmtEvent = (ts) => new Date(ts).toLocaleString('de-CH', { timeZone: 'Europe/Zurich', weekday: 'short', day: '2-digit', month: '2-digit', hour: '2-digit', minute: '2-digit' });
@@ -235,9 +239,8 @@ export function apiRouter({ io, game }) {
     let mailError = false;
     try {
       await sendVerification(req, one('SELECT id, username, display_name FROM users WHERE id = ?', userId));
-    } catch (e) {
-      console.error('Mailversand fehlgeschlagen:', e.message);
-      mailError = true;
+    } catch {
+      mailError = true; // Details stehen im Log (sendMail)
     }
     res.json({ ok: true, verify: true, email: mail, mailError });
   });
@@ -260,7 +263,7 @@ export function apiRouter({ io, game }) {
     limit(`mail-ip:${req.ip}`, 200, 10 * MIN);
     limit(`mail:${mail}`, 3, 15 * MIN, 'Wir haben dir gerade schon Mails geschickt – schau auch im Spam-Ordner nach und versuche es in 15 Minuten nochmals.');
     const u = one('SELECT id, username, display_name, verified FROM users WHERE username = ?', mail);
-    if (u && !u.verified) await sendVerification(req, u);
+    if (u && !u.verified) await sendVerification(req, u).catch(mailDown);
     res.json({ ok: true }); // absichtlich gleiche Antwort, egal ob das Konto existiert
   });
 
@@ -281,7 +284,7 @@ export function apiRouter({ io, game }) {
     const u = one("SELECT id, username, display_name FROM users WHERE username = ? AND role = 'user'", mail);
     if (u) {
       const token = createToken(u.id, 'reset', RESET_TTL);
-      await resetMail(u.username, u.display_name, `${appUrl(req)}/passwort-neu/${token}`);
+      await resetMail(u.username, u.display_name, `${appUrl(req)}/passwort-neu/${token}`).catch(mailDown);
     }
     res.json({ ok: true });
   });
@@ -658,7 +661,7 @@ export function apiRouter({ io, game }) {
   });
   // Live-Status fürs Admin-Dashboard: verbundene Handys, Push-Geräte, Speicher
   let diskCache = null;
-  a.get('/status', (req, res) => {
+  a.get('/status', async (req, res) => {
     if (!diskCache || Date.now() - diskCache.at > 60_000) {
       diskCache = { at: Date.now(), uploadsMb: null, freeMb: null };
       try {
@@ -675,7 +678,30 @@ export function apiRouter({ io, game }) {
       push: one('SELECT COUNT(*) AS devices, COUNT(DISTINCT user_id) AS people FROM push_subscriptions'),
       uploadsMb: diskCache.uploadsMb,
       freeMb: diskCache.freeMb,
+      mail: mailConfigured || verificationOn() ? await checkMail() : null, // ohne Mail-Bestätigung kein Hinweis nötig
     });
+  });
+  // Mailversand prüfen: Anmeldung beim SMTP-Server testen und eine Testmail schicken
+  a.post('/mail-test', async (req, res) => {
+    limit(`mail-test:${req.ip}`, 10, 10 * MIN);
+    const to = email(req.body?.email);
+    const check = await checkMail({ force: true });
+    if (!check.configured) throw bad('Der Mailversand ist noch nicht eingerichtet (SMTP fehlt in der .env).');
+    if (!check.ok) throw new HttpError(502, check.error);
+    try {
+      await sendMail({
+        to,
+        subject: 'Testmail – Jesus First Camp',
+        title: 'Testmail ✔',
+        intro: 'Wenn du diese Mail liest, funktioniert der Mailversand der App: Bestätigungs-Mails und «Passwort vergessen» kommen an.',
+        button: 'App öffnen',
+        link: appUrl(req),
+        outro: 'Diese Mail wurde im Admin-Bereich ausgelöst.',
+      });
+    } catch (e) {
+      throw new HttpError(502, e.hint || e.message);
+    }
+    res.json({ ok: true, from: check.from });
   });
   a.get('/push/stats', (req, res) => {
     res.json(one('SELECT COUNT(*) AS devices, COUNT(DISTINCT user_id) AS people FROM push_subscriptions'));

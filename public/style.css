@@ -422,3 +422,4 @@ input[type=datetime-local].input::-webkit-date-and-time-value { text-align: left
 .install-hint .btn { flex: none; }
 .status-line { display: flex; flex-wrap: wrap; gap: 6px 16px; margin-bottom: 14px; padding: 10px 14px; }
 .warn-text { color: #ffb020; font-weight: 800; }
+.mail-warn { border-color: #ffb020; }

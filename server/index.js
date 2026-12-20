@@ -61,9 +61,10 @@ app.use((err, req, res, _next) => {
     return res.status(400).json({ error: msg });
   }
   const status = err instanceof HttpError ? err.status : err.status || 500;
-  if (status >= 500) console.error(err);
+  const known = err instanceof HttpError; // eigene Meldungen (auch 5xx, z.B. Mailserver) dürfen raus
+  if (status >= 500 && !known) console.error(err);
   res.status(status).json({
-    error: status >= 500 ? 'Serverfehler – bitte nochmals versuchen' : err.message,
+    error: status >= 500 && !known ? 'Serverfehler – bitte nochmals versuchen' : err.message,
     code: err instanceof HttpError ? err.code : undefined,
   });
 });

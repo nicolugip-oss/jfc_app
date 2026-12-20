@@ -1401,6 +1401,14 @@ async function viewAdmin(main) {
       <span>🟢 <b>${st.people}</b> ${st.people === 1 ? 'Person' : 'Personen'} gerade in der App</span>
       <span>🔔 Push bei <b>${st.push.people}</b> von ${users}</span>
       ${st.uploadsMb !== null ? html`<span>💾 ${gb(st.uploadsMb)} Fotos & Videos${st.freeMb !== null ? html` · <span class="${st.freeMb < 2048 ? 'warn-text' : ''}">${gb(st.freeMb)} frei</span>` : ''}</span>` : ''}
+      ${st.mail ? html`<span>✉️ Mail: ${!st.mail.configured ? html`<span class="warn-text">nicht eingerichtet</span>` : st.mail.ok ? 'bereit' : html`<span class="warn-text">Fehler</span>`}
+        · <a href="#" data-mailtest>Testmail senden</a></span>` : ''}
+    </div>` : ''}
+    ${st?.mail?.configured && !st.mail.ok ? html`<div class="card section mail-warn">
+      <b>✉️ Mailversand funktioniert nicht</b>
+      <p class="small" style="margin:6px 0">${st.mail.error}</p>
+      <p class="small muted" style="margin:0">Server ${st.mail.host} · Benutzer ${st.mail.user || '–'} · Absender ${st.mail.from}.
+        Neue Konten kannst du bis dahin unter 👥 Smallgroups von Hand freischalten.</p>
     </div>` : ''}
     <div class="tiles">
       <a class="card tile" href="#/admin/ankuendigungen"><span class="ic">📢</span><b>Ankündigungen</b><span class="muted">Quick-Events & News, mit oder ohne Push</span></a>
@@ -1419,6 +1427,34 @@ async function viewAdmin(main) {
     </div>
     <button class="btn ghost block section" data-logout>Ausloggen</button>`);
   $('[data-logout]', main).onclick = logout;
+  const mt = $('[data-mailtest]', main);
+  if (mt) mt.onclick = (e) => { e.preventDefault(); mailTest(); };
+}
+
+// Testmail an eine beliebige Adresse – zeigt bei Problemen direkt den Grund (z.B. Passwort falsch)
+function mailTest() {
+  const m = modal(html`
+    <h2>✉️ Testmail senden</h2>
+    <p class="small muted">Die App meldet sich beim Mailserver an und schickt eine Testmail. So siehst du, ob Bestätigungs-Mails und «Passwort vergessen» funktionieren.</p>
+    <form>
+      <label class="field"><span>An diese Adresse</span><input class="input" name="email" type="email" required autocomplete="email" placeholder="deine@mail.ch"></label>
+      <p class="small" data-result style="margin:0 0 12px"></p>
+      <div class="row" style="gap:8px"><button class="btn primary">Senden</button><button type="button" class="btn" data-close>Schliessen</button></div>
+    </form>`);
+  const f = $('form', m);
+  const out = $('[data-result]', m);
+  f.onsubmit = (e) => {
+    e.preventDefault();
+    const btn = $('button.primary', f);
+    if (btn.disabled) return;
+    btn.disabled = true;
+    out.className = 'small';
+    out.textContent = 'Wird gesendet …';
+    api('POST', '/api/admin/mail-test', { email: f.email.value })
+      .then(() => { out.textContent = `✔ Gesendet an ${f.email.value}. Schau im Posteingang nach (und im Spam-Ordner).`; })
+      .catch((err) => { out.className = 'small warn-text'; out.textContent = `✘ ${err.message}`; })
+      .finally(() => { btn.disabled = false; });
+  };
 }
 
 async function viewChallengeEdit(main, params) {

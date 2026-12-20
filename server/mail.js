@@ -46,7 +46,49 @@ export async function sendMail({ to, subject, ...content }) {
     console.log(`\n✉️  [Mail – SMTP nicht eingerichtet, nur Konsole]\n   An: ${to}\n   Betreff: ${subject}\n   Link: ${content.link}\n`);
     return;
   }
-  await transport.sendMail({ from: FROM, to, subject, text, html });
+  try {
+    await transport.sendMail({ from: FROM, to, subject, text, html });
+    lastCheck = { at: Date.now(), result: mailInfo({ ok: true }) };
+  } catch (e) {
+    e.hint = explainMailError(e);
+    lastCheck = { at: Date.now(), result: mailInfo({ ok: false, error: e.hint }) };
+    console.error(`✉️  Mailversand an ${to} fehlgeschlagen: ${e.message}\n   → ${e.hint}`);
+    throw e;
+  }
+}
+
+// Verständliche Erklärung für die häufigsten SMTP-Fehler (fürs Admin-Dashboard und die Logs)
+export function explainMailError(e) {
+  const code = e?.code || '';
+  const rc = e?.responseCode;
+  if (code === 'EAUTH' || rc === 535 || rc === 534 || rc === 530) {
+    return 'Der Mailserver hat die Anmeldung abgelehnt: SMTP-Benutzer oder SMTP-Passwort stimmt nicht.';
+  }
+  if (['ETIMEDOUT', 'ECONNECTION', 'ESOCKET', 'EDNS', 'ECONNREFUSED', 'ECONNRESET'].includes(code)) {
+    return 'Der Mailserver ist nicht erreichbar: SMTP-Server oder Port prüfen.';
+  }
+  if (code === 'EENVELOPE' || rc === 550 || rc === 553 || rc === 554) {
+    return `Der Mailserver hat die Mail abgelehnt (${e.response || e.message}). Der Absender muss zur SMTP-Adresse passen.`;
+  }
+  return e?.message || String(e);
+}
+
+const mailInfo = (r) => ({ configured: true, host, user: process.env.SMTP_USER || '', from: FROM, ...r });
+let lastCheck = null;
+
+// Verbindung + Anmeldung testen, ohne eine Mail zu schicken (5 Minuten zwischengespeichert)
+export async function checkMail({ force = false } = {}) {
+  if (!transport) return { configured: false, ok: false };
+  if (!force && lastCheck && Date.now() - lastCheck.at < 5 * 60_000) return lastCheck.result;
+  let result;
+  try {
+    await transport.verify();
+    result = mailInfo({ ok: true });
+  } catch (e) {
+    result = mailInfo({ ok: false, error: explainMailError(e) });
+  }
+  lastCheck = { at: Date.now(), result };
+  return result;
 }
 
 export function verifyMail(to, name, link) {
