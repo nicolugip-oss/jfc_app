@@ -98,8 +98,17 @@ Das Skript macht Folgendes:
 - Es holt die App nach `/opt/jfc_app`.
 - Es fragt Domain, Admin-Passwort und Mail-Zugang ab und speichert sie in `/opt/jfc_app/.env`. Die Datei ist nur für root lesbar.
 - Es startet die App zusammen mit **Caddy**, das automatisch das HTTPS-Zertifikat holt.
+- Es prüft, ob die Anmeldung beim Mailserver klappt. Wenn nicht, sagt es warum und fragt den Mail-Zugang nochmals ab.
 
-Erneut ausführen = Update auf die neuste Version, die Einstellungen bleiben dabei erhalten.
+Erneut ausführen = Update auf die neuste Version, die Einstellungen bleiben dabei erhalten:
+```bash
+sudo bash /opt/jfc_app/install.sh
+```
+
+Einstellungen ändern (Domain, Admin-Passwort, Mail-Zugang). Die Passwörter werden dabei sichtbar abgefragt, damit Tippfehler auffallen. Mit Enter behältst du den bisherigen Wert:
+```bash
+sudo bash /opt/jfc_app/install.sh einstellungen
+```
 
 ### Variante B: Docker von Hand
 
