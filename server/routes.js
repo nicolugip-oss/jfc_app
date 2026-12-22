@@ -81,6 +81,7 @@ const upload = multer({
 });
 // SQL-Ausdruck: ist die Datei ein Video?
 const isVideoName = (f) => /\.(mp4|mov|webm)$/.test(f || '');
+const imgUrl = (col) => `CASE WHEN ${col} IS NULL THEN NULL ELSE '/uploads/' || ${col} END`;
 const isVideo = (col) => `(${col} LIKE '%.mp4' OR ${col} LIKE '%.mov' OR ${col} LIKE '%.webm')`;
 const removeFile = (f) => f && fs.rm(path.join(UPLOAD_DIR, path.basename(f)), { force: true }, () => {});
 const uploadedFiles = (req) => [
@@ -88,10 +89,27 @@ const uploadedFiles = (req) => [
   ...(req.file ? [req.file] : []),
 ];
 const cleanupUploads = (req) => uploadedFiles(req).forEach((f) => removeFile(f.filename));
+// Profilbild der Smallgroup: Kopie des Fotos anlegen (bleibt, auch wenn das Challenge-Foto gelöscht wird)
+// srcFile = Dateiname des Challenge-Fotos: wird dieses Foto gelöscht, verschwindet auch das Profilbild.
+function setGroupImage(groupId, src, srcFile) {
+  const file = crypto.randomBytes(16).toString('hex') + (path.extname(src) || '.jpg');
+  fs.copyFileSync(path.join(UPLOAD_DIR, path.basename(src)), path.join(UPLOAD_DIR, file));
+  const old = one('SELECT image FROM groups WHERE id = ?', groupId)?.image;
+  run('UPDATE groups SET image = ?, image_src = ? WHERE id = ?', file, srcFile, groupId);
+  removeFile(old);
+}
+function clearGroupImage(where, ...params) {
+  const gs = all(`SELECT id, image FROM groups WHERE image IS NOT NULL AND ${where}`, ...params);
+  for (const g of gs) {
+    run('UPDATE groups SET image = NULL, image_src = NULL WHERE id = ?', g.id);
+    removeFile(g.image);
+  }
+  return gs.length;
+}
 
 // ---------- Abfragen ----------
 function meData(u) {
-  const group = u.group_id ? one('SELECT id, name, join_code AS code, created_by FROM groups WHERE id = ?', u.group_id) : null;
+  const group = u.group_id ? one(`SELECT id, name, join_code AS code, created_by, ${imgUrl('image')} AS image FROM groups WHERE id = ?`, u.group_id) : null;
   if (group) {
     group.members = all('SELECT id, display_name AS name FROM users WHERE group_id = ? ORDER BY display_name', group.id);
     group.isCreator = group.created_by === u.id;
@@ -101,7 +119,7 @@ function meData(u) {
 }
 
 function leaderboard() {
-  return all(`SELECT g.id, g.name,
+  return all(`SELECT g.id, g.name, ${imgUrl('g.image')} AS image,
       COALESCE(SUM(p.amount), 0) AS total,
       COALESCE(SUM(CASE WHEN p.source = 'challenge' THEN p.amount END), 0) AS challenge,
       COALESCE(SUM(CASE WHEN p.source = 'game' THEN p.amount END), 0) AS game,
@@ -117,7 +135,7 @@ const photosOf = (submissionId) => all(`SELECT ${PHOTO_COLS}
   FROM photos p LEFT JOIN users u ON u.id = p.user_id WHERE p.submission_id = ? ORDER BY p.id`, submissionId);
 
 function submissionsFor(where, ...params) {
-  const subs = all(`SELECT s.id, s.challenge_id AS challengeId, c.title AS challengeTitle, c.points AS maxPoints,
+  const subs = all(`SELECT s.id, s.challenge_id AS challengeId, c.title AS challengeTitle, c.points AS maxPoints, c.kind,
       s.group_id AS groupId, g.name AS groupName, s.comment, s.points, s.updated_at AS updatedAt
     FROM submissions s JOIN groups g ON g.id = s.group_id JOIN challenges c ON c.id = s.challenge_id
     WHERE ${where} AND EXISTS (SELECT 1 FROM photos p WHERE p.submission_id = s.id)
@@ -333,7 +351,7 @@ export function apiRouter({ io, game }) {
 
   r.get('/challenges', requireUser, (req, res) => {
     const admin = req.user.role === 'admin';
-    res.json(all(`SELECT c.id, c.title, c.description, c.points, c.deadline, c.published,
+    res.json(all(`SELECT c.id, c.title, c.description, c.points, c.deadline, c.published, c.kind, c.group_photo AS groupPhoto,
         CASE WHEN c.image IS NULL THEN NULL ELSE '/uploads/' || c.image END AS image,
         CASE WHEN c.image IS NULL THEN NULL ELSE '/uploads/' || COALESCE(c.thumb, c.image) END AS thumb,
         s.points AS myPoints,
@@ -349,7 +367,7 @@ export function apiRouter({ io, game }) {
 
   r.get('/challenges/:id', requireUser, (req, res) => {
     const admin = req.user.role === 'admin';
-    const c = one(`SELECT id, title, description, points, deadline, published,
+    const c = one(`SELECT id, title, description, points, deadline, published, kind, group_photo AS groupPhoto,
         CASE WHEN image IS NULL THEN NULL ELSE '/uploads/' || image END AS image
       FROM challenges WHERE id = ? ${admin ? '' : 'AND published = 1'}`, int(req.params.id));
     if (!c) throw new HttpError(404, 'Challenge nicht gefunden');
@@ -363,9 +381,10 @@ export function apiRouter({ io, game }) {
   r.post('/challenges/:id/photos', requireUser, upload.fields([{ name: 'photos', maxCount: 10 }, { name: 'thumbs', maxCount: 10 }]), (req, res) => {
     const photos = req.files?.photos || [];
     const thumbs = req.files?.thumbs || [];
+    let newGroupImage = false;
     try {
       if (!req.user.group_id) throw bad('Du bist in keiner Smallgroup');
-      const c = one('SELECT id, deadline FROM challenges WHERE id = ? AND published = 1', int(req.params.id));
+      const c = one('SELECT id, deadline, group_photo FROM challenges WHERE id = ? AND published = 1', int(req.params.id));
       if (!c) throw new HttpError(404, 'Challenge nicht gefunden');
       if (c.deadline && now() > c.deadline) throw bad('Die Deadline für diese Challenge ist vorbei');
       if (!photos.length) throw bad('Bitte mindestens ein Bild auswählen');
@@ -379,6 +398,12 @@ export function apiRouter({ io, game }) {
             s.id, req.user.id, f.filename, thumbs[i]?.filename ?? null, now());
         });
         thumbs.slice(photos.length).forEach((f) => removeFile(f.filename));
+        // Start-Challenge: das erste Foto wird das Profilbild der Smallgroup (Kopie, bleibt auch wenn das Foto gelöscht wird)
+        const firstImg = c.group_photo ? photos.findIndex((f) => !isVideoName(f.filename)) : -1;
+        if (firstImg >= 0) {
+          setGroupImage(req.user.group_id, thumbs[firstImg]?.filename || photos[firstImg].filename, photos[firstImg].filename);
+          newGroupImage = true;
+        }
         if (typeof req.body?.comment === 'string' && req.body.comment.trim()) {
           run('UPDATE submissions SET comment = ? WHERE id = ?', req.body.comment.trim().slice(0, 500), s.id);
         }
@@ -388,6 +413,7 @@ export function apiRouter({ io, game }) {
       throw e;
     }
     refresh('submissions');
+    if (newGroupImage) { refresh('groups'); refresh('points'); }
     // Live-Hinweis an alle: "Davids Crew hat ein neues Foto hochgeladen"
     const info = one('SELECT g.name AS groupName, c.title AS challengeTitle FROM groups g, challenges c WHERE g.id = ? AND c.id = ?',
       req.user.group_id, int(req.params.id));
@@ -413,6 +439,8 @@ export function apiRouter({ io, game }) {
     removeFile(p.file);
     removeFile(p.thumb);
     refresh('submissions');
+    // Unpassendes Foto gelöscht → auch das Profilbild der Smallgroup, das daraus entstanden ist
+    if (clearGroupImage('image_src = ?', p.file)) { refresh('groups'); refresh('points'); }
     res.json({ ok: true });
   });
 
@@ -557,6 +585,8 @@ export function apiRouter({ io, game }) {
     points: Math.max(0, Math.min(10000, int(b.points))),
     deadline: parseDeadline(b.deadline),
     published: b.published === '0' || b.published === false ? 0 : 1,
+    kind: b.kind === 'task' ? 'task' : 'challenge',
+    groupPhoto: b.groupPhoto === '1' || b.groupPhoto === true ? 1 : 0,
   });
   const coverUpload = upload.fields([{ name: 'image', maxCount: 1 }, { name: 'thumb', maxCount: 1 }]);
   // Neue (sichtbare) Challenge auf Wunsch auf der Startseite ankündigen und/oder per Push melden
@@ -565,7 +595,7 @@ export function apiRouter({ io, game }) {
     const wantPush = req.body?.push === '1';
     if (!f.published || (!wantAnnounce && !wantPush)) return null;
     return announce({
-      title: `Neue Challenge: ${f.title}`,
+      title: `${f.kind === 'task' ? 'Neuer Task' : 'Neue Challenge'}: ${f.title}`,
       body: f.description.replace(/\s+/g, ' ').slice(0, 160),
       kind: 'challenge',
       link: `#/challenges/${id}`,
@@ -580,8 +610,9 @@ export function apiRouter({ io, game }) {
       f = challengeFields(req.body || {});
       const img = req.files?.image?.[0]?.filename ?? null;
       const thumb = img ? req.files?.thumb?.[0]?.filename ?? null : null;
-      id = run(`INSERT INTO challenges (title, description, points, deadline, published, image, thumb, created_at)
-                      VALUES (?, ?, ?, ?, ?, ?, ?, ?)`, f.title, f.description, f.points, f.deadline, f.published, img, thumb, now()).id;
+      id = run(`INSERT INTO challenges (title, description, points, deadline, published, kind, group_photo, image, thumb, created_at)
+                      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`, f.title, f.description, f.points, f.deadline, f.published, f.kind, f.groupPhoto,
+      img, thumb, now()).id;
       refresh('challenges');
     } catch (e) { cleanupUploads(req); throw e; }
     const ann = await announceChallenge(req, id, f);
@@ -600,8 +631,8 @@ export function apiRouter({ io, game }) {
         image = newImg ?? null;
         thumb = newImg ? req.files?.thumb?.[0]?.filename ?? null : null;
       }
-      run(`UPDATE challenges SET title = ?, description = ?, points = ?, deadline = ?, published = ?, image = ?, thumb = ? WHERE id = ?`,
-        f.title, f.description, f.points, f.deadline, f.published, image, thumb, c.id);
+      run(`UPDATE challenges SET title = ?, description = ?, points = ?, deadline = ?, published = ?, kind = ?, group_photo = ?,
+        image = ?, thumb = ? WHERE id = ?`, f.title, f.description, f.points, f.deadline, f.published, f.kind, f.groupPhoto, image, thumb, c.id);
       refresh('challenges');
       refresh('gallery');
       const ann = await announceChallenge(req, c.id, f);
@@ -610,7 +641,7 @@ export function apiRouter({ io, game }) {
   });
   // Entwurf mit einem Tipp freischalten – auf Wunsch mit Ankündigung und Push
   a.post('/challenges/:id/publish', async (req, res) => {
-    const c = one('SELECT id, title, description, published FROM challenges WHERE id = ?', int(req.params.id));
+    const c = one('SELECT id, title, description, published, kind FROM challenges WHERE id = ?', int(req.params.id));
     if (!c) throw new HttpError(404, 'Challenge nicht gefunden');
     if (c.published) throw bad('Diese Challenge ist schon sichtbar');
     run('UPDATE challenges SET published = 1, created_at = ? WHERE id = ?', now(), c.id);
@@ -743,7 +774,8 @@ export function apiRouter({ io, game }) {
     res.json(req.query.pending === '1' ? submissionsFor('s.points IS NULL') : submissionsFor('1 = 1'));
   });
   a.post('/submissions/:id/points', (req, res) => {
-    const s = one(`SELECT s.id, s.group_id, s.points, s.challenge_id, c.title FROM submissions s JOIN challenges c ON c.id = s.challenge_id WHERE s.id = ?`, int(req.params.id));
+    const s = one(`SELECT s.id, s.group_id, s.points, s.challenge_id, c.title, c.kind FROM submissions s JOIN challenges c ON c.id = s.challenge_id WHERE s.id = ?`, int(req.params.id));
+    const task = s?.kind === 'task';
     if (!s) throw new HttpError(404, 'Einreichung nicht gefunden');
     const raw = req.body?.points;
     const pts = raw === null || raw === '' || raw === undefined ? null : Math.max(-10000, Math.min(10000, int(raw)));
@@ -751,8 +783,8 @@ export function apiRouter({ io, game }) {
       run('UPDATE submissions SET points = ? WHERE id = ?', pts, s.id);
       run('DELETE FROM points WHERE ref = ?', `submission:${s.id}`);
       if (pts) {
-        run(`INSERT INTO points (group_id, amount, reason, source, ref, created_at) VALUES (?, ?, ?, 'challenge', ?, ?)`,
-          s.group_id, pts, `Challenge: ${s.title}`, `submission:${s.id}`, now());
+        run(`INSERT INTO points (group_id, amount, reason, source, ref, created_at) VALUES (?, ?, ?, ?, ?, ?)`,
+          s.group_id, pts, `${task ? 'Task' : 'Challenge'}: ${s.title}`, task ? 'bonus' : 'challenge', `submission:${s.id}`, now());
       }
     });
     refresh('points');
@@ -761,7 +793,7 @@ export function apiRouter({ io, game }) {
     if (s.points === null && pts !== null) {
       const msg = `${s.title}: ${pts > 0 ? `+${pts}` : pts} Punkte`;
       io.to(`group:${s.group_id}`).emit('submission:rated', { title: s.title, points: pts, challengeId: s.challenge_id });
-      sendPush({ title: '✅ Eure Challenge ist bewertet', body: msg, url: `#/challenges/${s.challenge_id}`, tag: `rated-${s.id}` },
+      sendPush({ title: task ? '✅ Euer Task ist bewertet' : '✅ Eure Challenge ist bewertet', body: msg, url: `#/challenges/${s.challenge_id}`, tag: `rated-${s.id}` },
         { groupId: s.group_id }).catch((e) => console.error('Push fehlgeschlagen:', e.message));
     }
     res.json({ ok: true });
@@ -823,9 +855,19 @@ export function apiRouter({ io, game }) {
     game.broadcast();
     res.json({ ok: true });
   });
+  // Unpassendes Gruppenbild entfernen
+  a.delete('/groups/:id/image', (req, res) => {
+    const g = one('SELECT id, image FROM groups WHERE id = ?', int(req.params.id));
+    if (!g) throw new HttpError(404, 'Smallgroup nicht gefunden');
+    clearGroupImage('id = ?', g.id);
+    refresh('groups');
+    refresh('points');
+    res.json({ ok: true });
+  });
   a.delete('/groups/:id', (req, res) => {
     const id = int(req.params.id);
     const files = all('SELECT p.file, p.thumb FROM photos p JOIN submissions s ON s.id = p.submission_id WHERE s.group_id = ?', id);
+    removeFile(one('SELECT image FROM groups WHERE id = ?', id)?.image);
     io.in(`group:${id}`).socketsLeave(`group:${id}`);
     run('DELETE FROM groups WHERE id = ?', id);
     files.forEach((f) => { removeFile(f.file); removeFile(f.thumb); });

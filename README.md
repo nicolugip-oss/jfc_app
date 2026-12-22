@@ -26,23 +26,25 @@ Für das echte Camp, mit allen Handys live verbunden und mit Mails, braucht es d
 - **Smallgroup einladen:** Die Person, welche die Smallgroup erstellt hat, teilt einen **Einladungslink** (z.B. per WhatsApp) oder zeigt den **Einladungs-QR-Code** auf dem Handy. Wer ihn öffnet bzw. scannt und sich registriert, landet direkt in der richtigen Gruppe. Den 5-stelligen Code kann man auch eintippen.
 - **Passwort vergessen:** Ein Link per Mail ist 2 Stunden gültig.
 - **Challenges** ansehen und **Fotos oder Videos hochladen** (z.B. für „Camp News“). Fotos werden automatisch verkleinert. Videos bis 200 MB gehen unverändert hoch, mit Fortschrittsanzeige und einem Vorschaubild. Wird eine Einreichung bewertet, bekommt die Smallgroup eine Meldung in der App und per Push.
+- **Tasks für Bonuspunkte** (unter Challenges): Aufgaben, die man das ganze Camp lang erledigen kann, z.B. „Worship-Flashmob“: über 30 Leute singen mit euch einen Worship-Song, als Beweis ein Video. Hochladen und Bewerten wie bei Challenges, die Punkte zählen in der Rangliste als Bonus.
+- **Gruppenbild:** Das Foto aus der **Start-Challenge** (kreatives Gruppenbild mit „Jesus First Camp 2026“ oder „JFC“) wird das Profilbild der Smallgroup: auf der Startseite, in der Rangliste und auf dem Beamer. Ohne Bild steht dort der Anfangsbuchstabe.
 - **Ankündigungen** oben auf der Startseite: Quick-Events (z.B. „Ping Pong Battle gegen ICF München“ mit Zeit und Ort), News und neue Challenges.
 - **Push-Benachrichtigungen:** Mit „Aktivieren“ auf der Startseite einschalten, dann kommen Ankündigungen auch bei geschlossener App. Auf Android geht das direkt, auf dem iPhone ab iOS 16.4, wenn die App vorher zum Home-Bildschirm hinzugefügt wurde.
 - **Galerie:** Fotos und Videos, die jemand selbst unter „Foto teilen“ hochlädt, neuste zuerst. Challenge-Einreichungen erscheinen nicht automatisch in der Galerie, sie bleiben bei der jeweiligen Challenge. Videos haben ein ▶ und spielen direkt in der App. Jedes Foto ist mit dem Namen der Smallgroup beschriftet (Fotos des Teams mit „ICF Youth“). Unter „Foto teilen“ lädt man Fotos mit Bildtext hoch, die eigenen kann man wieder löschen. Ein Foto lässt sich gross anzeigen, und man kann durch die Fotos wischen.
 - **Live:** Lädt jemand ein Foto hoch, sehen es alle anderen sofort. Sie bekommen einen Hinweis, und Galerie und Startseite aktualisieren sich von selbst. Nach einem Funkloch oder wenn das Handy gesperrt war, lädt die App beim Zurückkommen automatisch nach.
 - **App installieren:** Wer die Seite im Browser öffnet, sieht auf der Login-Seite die Anleitung (iPhone) bzw. einen „Installieren“-Knopf (Android).
-- **Rangliste** mit Aufschlüsselung nach Challenges, Spiel und Bonus
+- **Rangliste** mit Gruppenbild und Aufschlüsselung nach Challenges, Spiel und Bonus & Tasks
 - **Stadt Land Youth** live mitspielen. Alle aus der Smallgroup können gleichzeitig auf ihren Handys mittippen.
 
 **Für Admins** (ein gemeinsames Admin-Konto, mehrere Leute können gleichzeitig eingeloggt sein)
-- **Die 6 Camp-Challenges sind schon drin:** Camp News, No Talent Talent Show, Kreuzworträtsel des Tages, Wer bin ich-Rätsel, Black Story (Bible Edition), Rainbow Hunt. Sie werden beim allerersten Start als **Entwürfe** angelegt, mit Titelbild (`server/challenge-presets.js`, Bilder in `server/presets/`). Mit **„🚀 Freischalten“** gehen sie im richtigen Moment live, auf Wunsch mit Ankündigung und Push. Mit **„📄 Duplizieren“** wird z.B. das Kreuzworträtsel für den nächsten Tag kopiert.
-- Challenges erstellen und bearbeiten: Titel, Beschreibung, Punkte, Titelbild, Deadline, Entwurf/sichtbar. Das **Titelbild wird automatisch im JFC-Stil** aus dem Titel erzeugt (`public/cover.js`, mit mehreren Varianten). Ein eigenes Foto geht auch.
+- **Die Camp-Challenges und Tasks sind schon drin:** Start-Challenge „Euer JFC-Gruppenbild“, Camp News, No Talent Talent Show, Kreuzworträtsel des Tages, Wer bin ich-Rätsel, Black Story (Bible Edition), Rainbow Hunt sowie die Tasks Worship-Flashmob, Neue Gesichter, Helfende Hände und Countdown ins 2027. Sie werden als **Entwürfe** angelegt, mit Titelbild (`server/challenge-presets.js`, Bilder in `server/presets/`). Kommen neue Vorlagen dazu, erscheinen sie nach dem nächsten Update auch auf einem laufenden Server als Entwurf. Was du gelöscht hast, kommt nicht zurück. Mit **„🚀 Freischalten“** gehen sie im richtigen Moment live, auf Wunsch mit Ankündigung und Push. Mit **„📄 Duplizieren“** wird z.B. das Kreuzworträtsel für den nächsten Tag kopiert.
+- Challenges und Tasks erstellen und bearbeiten: Art (Challenge oder Task), Titel, Beschreibung, Punkte, Titelbild, Deadline, Entwurf/sichtbar und ob das Foto das Gruppenbild der Smallgroup wird. Das **Titelbild wird automatisch im JFC-Stil** aus dem Titel erzeugt (`public/cover.js`, mit mehreren Varianten). Ein eigenes Foto geht auch.
 - Einreichungen bewerten
 - **Bonuspunkte** an eine oder mehrere Smallgroups vergeben (z.B. für eine Zusatz-Challenge). Negative Punkte sind auch möglich.
 - Smallgroups verwalten: vorab erstellen, umbenennen, Leute verschieben, Passwort setzen, **Konten manuell freischalten** (falls eine Mail nicht ankommt)
 - **Ankündigungen & Quick-Events** erstellen (Admin → Ankündigungen): Titel, Text, bei Quick-Events auch Zeit und Ort. Pro Ankündigung entscheidest du, ob eine **Push-Benachrichtigung** rausgeht. Beim Erstellen einer Challenge kannst du sie ebenfalls ankündigen und per Push melden.
 - Fotos in der Galerie teilen, sie erscheinen mit dem Namen „ICF Youth“.
-- **Jedes Foto löschen:** Fotos in der Galerie antippen und „Löschen“ wählen. Challenge-Fotos löschst du bei der Challenge bzw. unter „Bewerten“ mit dem ✕. Das Foto verschwindet sofort bei allen.
+- **Jedes Foto löschen:** Fotos in der Galerie antippen und „Löschen“ wählen. Challenge-Fotos löschst du bei der Challenge bzw. unter „Bewerten“ mit dem ✕. Das Foto verschwindet sofort bei allen. War es das Gruppenbild einer Smallgroup, verschwindet dieses auch. Ein Gruppenbild allein entfernst du unter Smallgroups mit „🖼️ Gruppenbild entfernen“.
 - Rangliste verstecken, z.B. für die grosse Auflösung am Schluss
 - Stadt Land Youth steuern (siehe unten)
 - **Beamer-Ansicht** (`/#/beamer`) für die Leinwand: Lobby, Buchstabe mit Countdown, Live-Fortschritt, STOPP, Antworten, Spielstand
@@ -154,7 +156,7 @@ Damit die App nach einem Neustart des Servers automatisch wieder startet, brauch
 | `VAPID_PUBLIC_KEY`, `VAPID_PRIVATE_KEY` | Optional: eigene Schlüssel für Push. Ohne Angabe werden sie beim ersten Start erzeugt und in der Datenbank gespeichert. Push funktioniert nur über HTTPS. |
 | `REGISTRATION_CODE` | Optionaler Camp-Code, ohne den man sich nicht registrieren kann |
 | `MAX_VIDEO_MB` | Maximale Grösse pro Video in MB (Standard `200`) |
-| `PRESET_CHALLENGES` | `off` = die 6 Camp-Challenges beim ersten Start nicht anlegen |
+| `PRESET_CHALLENGES` | `off` = die Camp-Challenges und Tasks nicht als Entwürfe anlegen |
 | `DATA_DIR`, `PORT` | Datenordner (Standard `./data`) und Port (Standard `3000`) |
 
 Ohne SMTP-Einstellungen werden die Mails nur in der Server-Konsole ausgegeben (zum Testen). Im Admin-Bereich erscheint dann ein Hinweis, und neue Konten können dort von Hand freigeschaltet werden.
@@ -173,7 +175,7 @@ Farben stehen oben in `public/style.css`. Das Logo liegt in `public/logo.png`, d
 - `server/mail.js`: Mailversand (Bestätigung, Passwort zurücksetzen)
 - `server/db.js`: SQLite-Datenbank (in Node.js eingebaut, nichts zu installieren)
 - `server/push.js`: Web Push (höchstens 25 Nachrichten gleichzeitig, abgelaufene Abos werden entfernt)
-- `server/challenge-presets.js`, `server/seed.js`: die festen Camp-Challenges
+- `server/challenge-presets.js`, `server/seed.js`: die festen Camp-Challenges und Tasks
 - `public/vendor/qrcode.js`: QR-Code-Generator (Kazuhiko Arase, MIT-Lizenz)
 - `public/`: Frontend ohne Build-Schritt (`app.js`, `style.css`)
 

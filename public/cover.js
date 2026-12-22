@@ -55,8 +55,8 @@ function wrapLines(g, words, size, maxWidth) {
   return { lines, fits: widest <= maxWidth };
 }
 
-/** Zeichnet ein Titelbild (1600×900) und gibt das Canvas zurück. variant: 0, 1, 2 … für Abwechslung. */
-export async function renderCover(title, variant = 0) {
+/** Zeichnet ein Titelbild (1600×900) und gibt das Canvas zurück. variant: 0, 1, 2 … für Abwechslung. kind: challenge | task */
+export async function renderCover(title, variant = 0, kind = 'challenge') {
   const text = String(title || 'Challenge').trim().toUpperCase() || 'CHALLENGE';
   const r = random(hash(`${text}#${variant}`));
   try { await document.fonts.load('italic 900 100px Archivo'); } catch {}
@@ -90,7 +90,7 @@ export async function renderCover(title, variant = 0) {
   g.globalCompositeOperation = 'difference';
   g.fillStyle = '#fff';
   g.font = '700 30px Archivo, Arial, sans-serif';
-  g.fillText('JESUS FIRST CAMP  ·  CHALLENGE', 100, 112);
+  g.fillText(`JESUS FIRST CAMP  ·  ${kind === 'task' ? 'BONUS-TASK' : 'CHALLENGE'}`, 100, 112);
 
   const words = text.replace(/-/g, '- ').split(/\s+/).filter(Boolean);
   const maxWidth = W - 200;
@@ -124,8 +124,8 @@ export async function renderCover(title, variant = 0) {
 const toBlob = (canvas, quality) => new Promise((resolve) => canvas.toBlob(resolve, 'image/jpeg', quality));
 
 /** Titelbild + Vorschaubild als JPEG-Dateien (für den Upload). */
-export async function coverFiles(title, variant = 0) {
-  const c = await renderCover(title, variant);
+export async function coverFiles(title, variant = 0, kind = 'challenge') {
+  const c = await renderCover(title, variant, kind);
   const t = document.createElement('canvas');
   t.width = 480;
   t.height = 270;

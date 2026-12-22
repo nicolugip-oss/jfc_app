@@ -251,6 +251,41 @@ const SCENES = {
     g.restore();
   },
 
+  // Start-Challenge: Smallgroup-Gruppenbild mit «JFC»-Schildern
+  jfcgroup(g, r) {
+    const dark = r() < 0.5;
+    g.fillStyle = dark ? '#070707' : '#ececec';
+    g.fillRect(0, 0, W, H);
+    g.fillStyle = dark ? 'rgba(255,255,255,.09)' : 'rgba(0,0,0,.09)';
+    swoosh(g, W * 0.5, H * 0.42, 1600, { flip: r() < 0.5, rotate: (r() - 0.5) * 0.3 });
+    const ink = dark ? '#fff' : '#0b0b0b';
+    const floor = H * 0.9;
+    g.fillStyle = ink;
+    g.strokeStyle = ink;
+    // hintere Reihe: jubelnd
+    const back = 4 + Math.floor(r() * 2);
+    for (let i = 0; i < back; i++) person(g, 190 + (i * (W - 380)) / (back - 1) + (r() - 0.5) * 30, floor - 150, 300, r() < 0.7 ? 'up' : 'wave');
+    // vordere Reihe: drei halten je ein Schild – zusammen «JFC»
+    ['J', 'F', 'C'].forEach((ch, i) => {
+      const x = W * (0.3 + i * 0.2) + (r() - 0.5) * 20;
+      g.fillStyle = ink;
+      person(g, x, floor, 380, 'side');
+      g.save();
+      g.translate(x, floor - 300);
+      g.rotate((r() - 0.5) * 0.18);
+      g.fillStyle = dark ? '#fff' : '#0b0b0b';
+      g.beginPath();
+      g.roundRect(-105, -115, 210, 200, 14);
+      g.fill();
+      g.fillStyle = dark ? '#0b0b0b' : '#fff';
+      g.font = 'italic 900 170px Archivo, Arial, sans-serif';
+      g.textAlign = 'center';
+      g.textBaseline = 'middle';
+      g.fillText(ch, 0, -8);
+      g.restore();
+    });
+  },
+
   // Lobpreis-Flashmob
   flashmob(g, r) {
     g.fillStyle = '#040404';

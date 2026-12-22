@@ -9,7 +9,7 @@ import { artFiles } from './art.js';
 import { CHALLENGE_PRESETS } from '../server/challenge-presets.js';
 
 // Wird die Version erhöht, bekommen alle Demo-Geräte frische Beispieldaten
-const SEED_VERSION = 5;
+const SEED_VERSION = 6;
 
 // Einstellungen wie in der .env – im Demo ohne Mails
 globalThis.__DEMO_ENV = { DEMO: '1', EMAIL_VERIFICATION: 'off', ADMIN_USERNAME: 'admin', ADMIN_PASSWORD: 'admin', DATA_DIR: 'data' };
@@ -297,19 +297,21 @@ async function seed() {
   run('UPDATE groups SET created_by = ? WHERE id = ?', elia, g3);
 
   // Die festen Camp-Challenges (server/challenge-presets.js) – im Demo direkt sichtbar
-  const challenge = async (n, { title, description, points, variant }, deadline) => {
+  const challenge = async (n, { title, description, points, variant, kind = 'challenge', groupPhoto }, deadline) => {
     // Titelbild im JFC-Stil – derselbe Generator wie im Admin-Formular
-    const cover = await coverFiles(title, variant);
+    const cover = await coverFiles(title, variant, kind);
     const file = `${fileId()}.jpg`;
     const thumb = `${fileId()}.jpg`;
     files.put(file, cover.image);
     files.put(thumb, cover.thumb);
-    return run(`INSERT INTO challenges (title, description, points, deadline, published, image, thumb, created_at)
-      VALUES (?, ?, ?, ?, 1, ?, ?, ?)`, title, description, points, deadline, file, thumb, now - (12 + n) * H).id;
+    return run(`INSERT INTO challenges (title, description, points, deadline, published, kind, group_photo, image, thumb, created_at)
+      VALUES (?, ?, ?, ?, 1, ?, ?, ?, ?, ?)`, title, description, points, deadline, kind, groupPhoto ? 1 : 0, file, thumb, now - (12 + n) * H).id;
   };
-  const deadlines = [now + 30 * H, now + 2 * 24 * H, now + 10 * H, null, null, now + 20 * H];
+  // Deadlines nach Slug (alles andere ohne Deadline)
+  const deadlineOf = { 'camp-news': now + 30 * H, 'no-talent-talent-show': now + 2 * 24 * H, 'kreuzwortraetsel-des-tages': now + 10 * H,
+    'rainbow-hunt': now + 20 * H };
   const ids = {};
-  for (const [n, p] of CHALLENGE_PRESETS.entries()) ids[p.slug] = await challenge(n, p, deadlines[n] ?? null);
+  for (const [n, p] of CHALLENGE_PRESETS.entries()) ids[p.slug] = await challenge(n, p, deadlineOf[p.slug] ?? null);
   const preset = (slug) => ({ id: ids[slug], title: CHALLENGE_PRESETS.find((p) => p.slug === slug).title });
 
   // Ankündigungen: eine neue Challenge + das Quick-Event "Ping Pong Battle"
@@ -325,18 +327,31 @@ async function seed() {
     battle.getTime(), 'Foyer The Hall', admin, now - 10 * 60_000);
 
   // Einreichungen der Bot-Smallgroups mit generierten Bildern passend zur Challenge
-  const submit = async (cid, title, scene, gid, uid, groupName, count, points, comment) => {
+  const submit = async (cid, title, scene, gid, uid, groupName, count, points, comment, { task = false, groupPhoto = false } = {}) => {
     const sid = run('INSERT INTO submissions (challenge_id, group_id, comment, points, updated_at) VALUES (?, ?, ?, ?, ?)',
       cid, gid, comment, points, now - 2 * H).id;
     for (let i = 0; i < count; i++) {
       const img = await storeArt(scene, gid * 10 + cid + i, groupName.toUpperCase());
       run('INSERT INTO photos (submission_id, user_id, file, thumb, created_at) VALUES (?, ?, ?, ?, ?)', sid, uid, img.file, img.thumb, now - 2 * H + i);
+      // Start-Challenge: Foto wird Profilbild der Smallgroup (Kopie, wie auf dem Server)
+      if (groupPhoto && i === 0) {
+        const copy = `${fileId()}.jpg`;
+        files.put(copy, files.map.get(img.thumb));
+        run('UPDATE groups SET image = ?, image_src = ? WHERE id = ?', copy, img.file, gid);
+      }
     }
     if (points !== null) {
-      run(`INSERT INTO points (group_id, amount, reason, source, ref, created_at) VALUES (?, ?, ?, 'challenge', ?, ?)`,
-        gid, points, `Challenge: ${title}`, `submission:${sid}`, now - H);
+      run(`INSERT INTO points (group_id, amount, reason, source, ref, created_at) VALUES (?, ?, ?, ?, ?, ?)`,
+        gid, points, `${task ? 'Task' : 'Challenge'}: ${title}`, task ? 'bonus' : 'challenge', `submission:${sid}`, now - H);
     }
   };
+  // Start-Challenge: zwei Bot-Smallgroups haben schon ein Gruppenbild (Lea's Smallgroup noch nicht → Hinweis auf der Startseite)
+  const start = preset('start-jfc-gruppenbild');
+  await submit(start.id, start.title, 'jfcgroup', g2, noah, 'Davids Crew', 1, 50, 'JFC aus Schildern 🙌', { groupPhoto: true });
+  await submit(start.id, start.title, 'jfcgroup', g3, elia, 'Salz & Licht', 1, null, 'Unser JFC-Gruppenbild', { groupPhoto: true });
+  // Task: Worship-Flashmob von Davids Crew (bewertet → Bonuspunkte)
+  const flash = preset('task-worship-flashmob');
+  await submit(flash.id, flash.title, 'flashmob', g2, mia, 'Davids Crew', 1, 100, 'Über 40 Leute im Foyer 🎶', { task: true });
   const news = preset('camp-news');
   const rainbow = preset('rainbow-hunt');
   const cross = preset('kreuzwortraetsel-des-tages');

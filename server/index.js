@@ -18,7 +18,7 @@ const PORT = Number(process.env.PORT) || 3000;
 
 ensureAdmin();
 const presets = seedPresetChallenges();
-if (presets) console.log(`  ✔ ${presets} Camp-Challenges als Entwürfe angelegt (Admin → Challenges → freischalten)`);
+if (presets) console.log(`  ✔ ${presets} Vorlagen (Challenges / Tasks) als Entwürfe angelegt (Admin → Challenges → freischalten)`);
 if (!mailConfigured && process.env.EMAIL_VERIFICATION !== 'off') {
   console.log('  ⚠️  SMTP ist nicht eingerichtet – Bestätigungs-Mails werden nur hier in der Konsole angezeigt.');
 }

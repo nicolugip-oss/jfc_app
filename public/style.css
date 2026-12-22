@@ -209,7 +209,14 @@ button.chip.on { background: var(--accent); color: var(--accent-ink); border-col
 
 /* ---------- Rangliste ---------- */
 .lb { display: grid; gap: 8px; }
-.lb-row { display: grid; grid-template-columns: 40px 1fr auto; align-items: center; gap: 10px; padding: 12px 14px; cursor: pointer; }
+.lb-row { display: grid; grid-template-columns: 40px auto 1fr auto; align-items: center; gap: 10px; padding: 12px 14px; cursor: pointer; }
+/* Profilbild der Smallgroup (aus der Start-Challenge) */
+.gav { flex: none; width: 40px; height: 40px; border-radius: 50%; background: var(--surface-2) center / cover no-repeat; border: 1px solid var(--line);
+  display: inline-grid; place-items: center; font-weight: 900; font-stretch: 125%; font-style: italic; font-size: 17px; color: var(--muted); }
+.gav.lg { width: 4.4vw; height: 4.4vw; font-size: 2vw; }
+.hint-card { display: flex; gap: 10px; align-items: flex-start; font-size: 14px; border-style: dashed; }
+.tasks-link { display: flex; align-items: center; gap: 12px; font-size: 15px; }
+.tasks-link > :first-child { font-size: 22px; }
 .lb-row.me { border-color: var(--text); }
 .lb-rank { font-weight: 900; font-stretch: 125%; font-style: italic; font-size: 20px; text-align: center; }
 .lb-pts { font-weight: 900; font-stretch: 125%; font-style: italic; font-size: 22px; }
@@ -309,6 +316,7 @@ details > summary::-webkit-details-marker { display: none; }
 .beamer th, .beamer td { padding: .7vh .8vw; border-bottom: 1px solid var(--line); text-align: left; }
 .beamer th { font-weight: 900; font-stretch: 125%; font-style: italic; text-transform: uppercase; font-size: 1.15vw; color: var(--muted); }
 .beamer .b-lb { width: min(70vw, 1100px); display: grid; gap: 1.2vh; }
+.beamer .b-lb .r .b-name { display: flex; align-items: center; gap: 1.2vw; text-align: left; }
 .beamer .b-lb .r { display: grid; grid-template-columns: 6vw 1fr auto; align-items: center; font-size: 2.6vw; background: var(--surface); padding: 1.4vh 2vw; border-radius: 1.2vw; }
 .beamer .b-lb .r b { font-weight: 900; font-stretch: 125%; font-style: italic; }
 .beamer .b-lb .r:first-child { background: var(--accent); color: var(--accent-ink); }

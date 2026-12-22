@@ -974,7 +974,10 @@ async function viewHome(main) {
     const g = me.group;
     const rankIdx = g ? lb.groups.findIndex((x) => x.id === g.id) : -1;
     const myRow = rankIdx >= 0 ? lb.groups[rankIdx] : null;
-    const open = challenges.filter((c) => c.published && c.myPoints === null && !c.myPhotos);
+    const todo = (c) => c.published && c.myPoints === null && !c.myPhotos;
+    const open = challenges.filter((c) => todo(c) && !isTask(c));
+    const openTasks = challenges.filter((c) => todo(c) && isTask(c));
+    const startCh = challenges.find((c) => c.published && c.groupPhoto);
     const game = S.game?.game;
 
     set(main, html`
@@ -992,7 +995,8 @@ async function viewHome(main) {
           <div class="stat"><div class="n">${lb.hidden ? '?' : rankIdx >= 0 ? `${rankIdx + 1}.` : '–'}</div><div class="l">Rang von ${lb.hidden ? '?' : lb.groups.length}</div></div>
         </div>
         <div class="card section">
-          <div class="row between"><h3 style="margin:0">👥 ${g.name}</h3><button class="btn sm ghost" data-switch>Wechseln</button></div>
+          <div class="row between"><div class="row" style="gap:10px">${groupAvatar(g)}<h3 style="margin:0">${g.name}</h3></div><button class="btn sm ghost" data-switch>Wechseln</button></div>
+          ${!g.image && startCh ? html`<a class="small" href="#/challenges/${startCh.id}" style="display:block;margin-top:8px">🖼️ Noch kein Gruppenbild – ladet bei der Start-Challenge euer Foto hoch →</a>` : ''}
           <div class="chips" style="margin:12px 0">${g.members.map((m) => html`<span class="chip ${m.id === me.user.id ? 'me' : ''}">${m.name}</span>`)}</div>
           ${g.members.length <= 1 ? html`<p class="small muted">Noch bist du allein – lade deine Smallgroup ein!</p>` : ''}
           <div class="row between"><div><div class="small muted">Code</div><div class="join-code">${g.code}</div></div>
@@ -1013,6 +1017,7 @@ async function viewHome(main) {
           <div class="ch-list" style="margin-top:10px">
             ${open.length ? open.slice(0, 3).map(challengeItem) : html`<div class="card empty">Alles erledigt – stark! 💪</div>`}
           </div>
+          ${openTasks.length ? html`<a class="card link section tasks-link" href="#/challenges">⚡ <span class="grow"><b>${plural(openTasks.length, 'Task', 'Tasks')} für Bonuspunkte</b><br><span class="small muted">Das ganze Camp lang – z.B. «${openTasks[0].title}»</span></span> →</a>` : ''}
         </div>` : ''}
 
       <button class="btn ghost block section" data-logout>Ausloggen</button>`);
@@ -1081,14 +1086,15 @@ function challengeStatus(c) {
   if (c.deadline && now() > c.deadline) return html`<span class="badge danger">Deadline vorbei</span>`;
   return html`<span class="badge">Offen</span>`;
 }
+const isTask = (c) => c.kind === 'task';
 function challengeItem(c) {
   return html`
     <a class="card ch-item" href="#/challenges/${c.id}">
-      <div class="ch-thumb" style="${c.thumb ? `background-image:url('${c.thumb}')` : ''}">${c.thumb ? '' : '📸'}</div>
+      <div class="ch-thumb" style="${c.thumb ? `background-image:url('${c.thumb}')` : ''}">${c.thumb ? '' : isTask(c) ? '⚡' : '📸'}</div>
       <div class="grow">
         <h3>${c.title}</h3>
         <div class="row" style="gap:6px">
-          <span class="badge accent">${c.points} Pkt.</span>
+          <span class="badge accent">${isTask(c) ? `+${c.points} Bonus` : `${c.points} Pkt.`}</span>
           ${challengeStatus(c)}
         </div>
         ${c.deadline ? html`<div class="small muted" style="margin-top:6px">⏰ bis ${fmtDate(c.deadline)}</div>` : ''}
@@ -1096,16 +1102,30 @@ function challengeItem(c) {
     </a>`;
 }
 
+// Profilbild der Smallgroup (aus der Start-Challenge) – ohne Bild der Anfangsbuchstabe
+const groupAvatar = (g, cls = '') => (g?.image
+  ? html`<span class="gav ${cls}" style="background-image:url('${g.image}')" role="img" aria-label="Gruppenbild ${g.name}"></span>`
+  : html`<span class="gav none ${cls}" aria-hidden="true">${(String(g?.name || '?').trim()[0] || '?').toUpperCase()}</span>`);
+
 async function viewChallenges(main) {
   async function load() {
     const list = await api('GET', '/api/challenges');
+    const challenges = list.filter((c) => !isTask(c));
+    const tasks = list.filter(isTask);
     set(main, html`
       <div class="row between" style="margin-bottom:14px"><h1 style="margin:0">Challenges</h1>
-        ${isAdmin() ? html`<a class="btn primary sm" href="#/admin/challenge/neu">+ Neue Challenge</a>` : ''}</div>
+        ${isAdmin() ? html`<div class="row" style="gap:6px"><a class="btn primary sm" href="#/admin/challenge/neu">+ Challenge</a>
+          <a class="btn sm" href="#/admin/challenge/neu?kind=task">+ Task</a></div>` : ''}</div>
       ${chTabs('c')}
       <div class="ch-list">
-        ${list.length ? list.map(challengeItem) : html`<div class="card empty"><div class="big">📸</div>Noch keine Challenges – bald geht's los!</div>`}
-      </div>`);
+        ${challenges.length ? challenges.map(challengeItem) : html`<div class="card empty"><div class="big">📸</div>Noch keine Challenges – bald geht's los!</div>`}
+      </div>
+      ${tasks.length ? html`
+        <div class="section" id="tasks">
+          <h2 style="margin:0 0 4px">⚡ Tasks für Bonuspunkte</h2>
+          <p class="small muted" style="margin:0 0 10px">Könnt ihr während dem ganzen Camp erledigen. Haltet es mit Foto oder Video fest und ladet es hoch – die Punkte gibt's als Bonus. Bitte nicht während Celebration oder Input 😉</p>
+          <div class="ch-list">${tasks.map(challengeItem)}</div>
+        </div>` : ''}`);
   }
   await load();
   return { onRefresh: (t) => ['challenges', 'submissions', 'points'].includes(t) && load().catch(() => {}) };
@@ -1216,7 +1236,7 @@ function submissionCard(s, { showChallenge = false } = {}) {
   return html`
     <div class="card" data-sub="${s.id}">
       <div class="sub-head">
-        <div><b>👥 ${s.groupName}</b>${showChallenge ? html`<div class="small muted">${s.challengeTitle}</div>` : ''}</div>
+        <div><b>👥 ${s.groupName}</b>${showChallenge ? html`<div class="small muted">${s.kind === 'task' ? '⚡ Task: ' : ''}${s.challengeTitle}</div>` : ''}</div>
         ${s.points === null ? html`<span class="badge warn">offen</span>` : html`<span class="badge ok">✔ ${signed(s.points)}</span>`}
       </div>
       ${photoGrid(s.photos, { canDelete: true })}
@@ -1261,11 +1281,13 @@ async function viewChallenge(main, { id }) {
       <a href="#/challenges" class="small">← Alle Challenges</a>
       <div style="height:12px"></div>
       ${c.image ? html`<img class="ch-cover" src="${c.image}" data-full="${c.image}" alt="">` : ''}
-      <div class="row" style="gap:6px;margin-bottom:10px"><span class="badge accent">${c.points} Punkte</span>
+      <div class="row" style="gap:6px;margin-bottom:10px">${isTask(c) ? html`<span class="badge">⚡ Task</span><span class="badge accent">+${c.points} Bonuspunkte</span>`
+        : html`<span class="badge accent">${c.points} Punkte</span>`}
         ${c.deadline ? html`<span class="badge ${closed ? 'danger' : ''}">⏰ ${closed ? 'vorbei' : 'bis'} ${fmtDate(c.deadline)}</span>` : ''}
         ${!c.published ? html`<span class="badge">Entwurf (nur Admin sieht das)</span>` : ''}</div>
       <h1>${c.title}</h1>
       <div class="desc">${c.description}</div>
+      ${c.groupPhoto ? html`<div class="card hint-card section">🖼️ <span>Euer Foto wird das <b>Profilbild eurer Smallgroup</b> – auf der Startseite, in der Rangliste und auf dem Beamer. Ladet ihr nochmals ein Foto hoch, ersetzt es das alte (bis zur Bewertung).</span></div>` : ''}
 
       ${isAdmin() ? html`
         <div class="section adminbar row between"><b>Admin</b>
@@ -1360,10 +1382,11 @@ async function viewLeaderboard(main) {
         ${lb.groups.length ? lb.groups.map((g, i) => html`
           <div class="card lb-row ${g.id === myId ? 'me' : ''}" data-g="${g.id}">
             <div class="lb-rank">${medal(i)}</div>
+            ${groupAvatar(g)}
             <div class="grow"><b>${g.name}</b><div class="small muted">${plural(g.members, 'Person', 'Personen')}</div></div>
             <div class="lb-pts">${g.total}</div>
             <div class="lb-detail ${open.has(g.id) ? '' : 'hidden'}" data-detail="${g.id}">
-              📸 Challenges ${g.challenge} · 🔤 Spiel ${g.game} · ⭐ Bonus ${g.bonus}
+              📸 Challenges ${g.challenge} · 🔤 Spiel ${g.game} · ⭐ Bonus & Tasks ${g.bonus}
               ${g.id === myId || isAdmin() ? html`<ul class="ledger" data-ledger="${g.id}"></ul>` : ''}
             </div>
           </div>`) : html`<div class="card empty">Noch keine Smallgroups.</div>`}
@@ -1461,19 +1484,27 @@ function mailTest() {
 async function viewChallengeEdit(main, params) {
   const editing = !!params.id;
   const copyId = !editing && params.query?.get('copy');
-  let c = { title: '', description: '', points: 50, published: 1 };
+  let c = { title: '', description: '', points: 50, published: 1, kind: params.query?.get('kind') === 'task' ? 'task' : 'challenge', groupPhoto: 0 };
   if (editing) c = (await api('GET', `/api/challenges/${params.id}`)).challenge;
   else if (copyId) {
     // Vorlage: Texte und Punkte übernehmen, neues Titelbild, Deadline leer (z.B. Rätsel für den nächsten Tag)
     const src = (await api('GET', `/api/challenges/${copyId}`)).challenge;
-    c = { title: src.title, description: src.description, points: src.points, published: src.published };
+    c = { title: src.title, description: src.description, points: src.points, published: src.published, kind: src.kind, groupPhoto: src.groupPhoto };
   }
+  const word = isTask(c) ? 'Task' : 'Challenge';
   const announceDefault = !editing || !c.published; // Neue Challenge oder Entwurf → beim Freischalten melden
   set(main, html`
     <a href="#/challenges" class="small">← Challenges</a>
-    <h1 style="margin-top:12px">${editing ? 'Challenge bearbeiten' : copyId ? 'Challenge duplizieren' : 'Neue Challenge'}</h1>
+    <h1 style="margin-top:12px">${editing ? `${word} bearbeiten` : copyId ? `${word} duplizieren` : isTask(c) ? 'Neuer Task' : 'Neue Challenge'}</h1>
     ${copyId ? html`<p class="small muted">Texte und Punkte sind übernommen. Passe z.B. den Titel an («… · 31.12.») und setze die Deadline.</p>` : ''}
     <form id="f" class="card">
+      <div class="field"><span>Art</span>
+        <div class="seg" style="margin:0" data-kind-seg>
+          <button type="button" data-kind="challenge" class="${isTask(c) ? '' : 'on'}">📸 Challenge</button>
+          <button type="button" data-kind="task" class="${isTask(c) ? 'on' : ''}">⚡ Task (Bonuspunkte)</button>
+        </div>
+        <p class="small muted" style="margin:6px 0 0">Tasks stehen unter «Tasks für Bonuspunkte» und laufen meist das ganze Camp. Die Punkte zählen als Bonus.</p>
+      </div>
       <label class="field"><span>Titel</span><input class="input" name="title" required maxlength="80" value="${c.title}" placeholder="z.B. Smallgroup-Selfie mit einem Leiter"></label>
       <label class="field"><span>Beschreibung / Infos</span><textarea class="input" name="description" maxlength="4000" placeholder="Was ist zu tun? Regeln, Tipps, Bibelvers …">${c.description}</textarea></label>
       <div class="two-col">
@@ -1488,15 +1519,17 @@ async function viewChallengeEdit(main, params) {
         </div>
         <p class="small muted" style="margin:6px 0 0" data-cover-hint></p>
       </div>
+      <label class="check" style="margin-bottom:10px"><input type="checkbox" name="groupPhoto" ${c.groupPhoto ? 'checked' : ''}> <span>🖼️ Hochgeladenes Foto wird das Profilbild der Smallgroup (Start-Challenge)</span></label>
       <label class="check" style="margin-bottom:10px"><input type="checkbox" name="published" ${c.published ? 'checked' : ''}> <span>Für alle sichtbar (sonst Entwurf)</span></label>
       <div class="adminbar" style="margin-bottom:16px;padding:12px">
         <label class="check" style="margin-bottom:8px"><input type="checkbox" name="announce" ${announceDefault ? 'checked' : ''}> <span>📢 Auf der Startseite ankündigen</span></label>
         <label class="check"><input type="checkbox" name="push" ${announceDefault ? 'checked' : ''}> <span>🔔 Push-Benachrichtigung an alle senden</span></label>
-        <p class="small muted" style="margin:8px 0 0">${editing && c.published ? 'Nur ankreuzen, wenn du die Änderung nochmals melden willst.' : 'Wird gemeldet, sobald die Challenge für alle sichtbar ist.'}</p>
+        <p class="small muted" style="margin:8px 0 0">${editing && c.published ? 'Nur ankreuzen, wenn du die Änderung nochmals melden willst.' : 'Wird gemeldet, sobald sie für alle sichtbar ist.'}</p>
       </div>
-      <button class="btn primary block big">${editing ? 'Speichern' : 'Challenge erstellen'}</button>
+      <button class="btn primary block big" data-submit>${editing ? 'Speichern' : `${word} erstellen`}</button>
     </form>
-    ${editing ? html`<button class="btn danger block section" data-del>Challenge löschen</button>` : ''}`);
+    ${editing ? html`<button class="btn danger block section" data-del>${word} löschen</button>` : ''}`);
+  let kind = isTask(c) ? 'task' : 'challenge';
 
   // Titelbild: automatisch im JFC-Stil (aus dem Titel), eigenes Foto oder bestehendes Bild behalten
   const { coverFiles } = await import('./cover.js');
@@ -1510,7 +1543,7 @@ async function viewChallengeEdit(main, params) {
   let previewUrl = null;
   const showPreview = (src) => { if (previewUrl) URL.revokeObjectURL(previewUrl); previewUrl = src.startsWith('blob:') ? src : null; preview.src = src; };
   async function renderAuto() {
-    const { image } = await coverFiles(titleInput.value || 'Neue Challenge', variant);
+    const { image } = await coverFiles(titleInput.value || (kind === 'task' ? 'Neuer Task' : 'Neue Challenge'), variant, kind);
     if (mode === 'auto') showPreview(URL.createObjectURL(image));
   }
   function updateHint() {
@@ -1520,6 +1553,12 @@ async function viewChallengeEdit(main, params) {
   }
   if (mode === 'keep') preview.src = c.image; else renderAuto();
   updateHint();
+  $$('[data-kind]', main).forEach((b) => (b.onclick = () => {
+    kind = b.dataset.kind;
+    $$('[data-kind]', main).forEach((x) => x.classList.toggle('on', x === b));
+    if (!editing) $('[data-submit]', main).textContent = kind === 'task' ? 'Task erstellen' : 'Challenge erstellen';
+    if (mode === 'auto') renderAuto();
+  }));
   let typing;
   titleInput.addEventListener('input', () => { if (mode === 'auto') { clearTimeout(typing); typing = setTimeout(renderAuto, 250); } });
   autoBtn.onclick = () => { if (mode === 'auto') variant++; mode = 'auto'; fileInput.value = ''; updateHint(); renderAuto(); };
@@ -1543,6 +1582,8 @@ async function viewChallengeEdit(main, params) {
       const dl = el.namedItem('deadline').value;
       fd.append('deadline', dl ? new Date(dl).toISOString() : '');
       fd.append('published', el.namedItem('published').checked ? '1' : '0');
+      fd.append('kind', kind);
+      fd.append('groupPhoto', el.namedItem('groupPhoto').checked ? '1' : '0');
       fd.append('announce', el.namedItem('announce').checked ? '1' : '0');
       fd.append('push', el.namedItem('push').checked ? '1' : '0');
       const img = fileInput.files[0];
@@ -1550,18 +1591,18 @@ async function viewChallengeEdit(main, params) {
         fd.append('image', await shrinkImage(img, 1800));
         fd.append('thumb', await shrinkImage(img, 320, 0.75));
       } else if (mode === 'auto') {
-        const cover = await coverFiles(el.namedItem('title').value, variant);
+        const cover = await coverFiles(el.namedItem('title').value, variant, kind);
         fd.append('image', cover.image);
         fd.append('thumb', cover.thumb);
       }
       const res = await api(editing ? 'PUT' : 'POST', editing ? `/api/admin/challenges/${params.id}` : '/api/admin/challenges', fd);
-      toast(`${editing ? 'Gespeichert ✔' : 'Challenge erstellt 🎉'}${pushInfo(res.push)}`, 'ok');
+      toast(`${editing ? 'Gespeichert ✔' : `${kind === 'task' ? 'Task' : 'Challenge'} erstellt 🎉`}${pushInfo(res.push)}`, 'ok');
       go(`/challenges/${editing ? params.id : res.id}`);
     });
   };
   const del = $('[data-del]', main);
   if (del) del.onclick = () => {
-    if (!confirm('Challenge inkl. aller Bilder und vergebenen Punkte löschen?')) return;
+    if (!confirm(`${word} inkl. aller Bilder und vergebenen Punkte löschen?`)) return;
     busy(del, async () => { await api('DELETE', `/api/admin/challenges/${params.id}`); toast('Gelöscht'); go('/challenges'); });
   };
 }
@@ -1659,10 +1700,12 @@ async function viewGroups(main) {
       <div class="section">
         ${groups.map((g) => html`
           <details class="card" data-gid="${g.id}" ${open.has(g.id) ? 'open' : ''}>
-            <summary class="row between"><div><b>${g.name}</b><div class="small muted">${plural(g.users.length, 'Person', 'Personen')} · ${g.total} Punkte</div></div><span class="join-code" style="font-size:16px">${g.code}</span></summary>
+            <summary class="row between"><div class="row" style="gap:10px">${groupAvatar(g)}<div><b>${g.name}</b><div class="small muted">${plural(g.users.length, 'Person', 'Personen')} · ${g.total} Punkte</div></div></div><span class="join-code" style="font-size:16px">${g.code}</span></summary>
             <div style="margin-top:12px">
               ${g.users.map((u) => member(u, g.id))}
-              <div class="row" style="margin-top:12px"><button class="btn sm" data-rename="${g.id}">✏️ Umbenennen</button><button class="btn sm danger" data-delgroup="${g.id}">Gruppe löschen</button></div>
+              <div class="row" style="margin-top:12px"><button class="btn sm" data-rename="${g.id}">✏️ Umbenennen</button>
+                ${g.image ? html`<button class="btn sm" data-delimg="${g.id}">🖼️ Gruppenbild entfernen</button>` : ''}
+                <button class="btn sm danger" data-delgroup="${g.id}">Gruppe löschen</button></div>
             </div>
           </details>`)}
         ${!groups.length ? html`<div class="card empty">Noch keine Smallgroups.</div>` : ''}
@@ -1675,6 +1718,11 @@ async function viewGroups(main) {
     $$('[data-pw]', main).forEach((b) => (b.onclick = () => {
       const pw = prompt('Neues Passwort (mind. 8 Zeichen):');
       if (pw) busy(b, async () => { await api('PUT', `/api/admin/users/${b.dataset.pw}`, { password: pw }); toast('Passwort geändert ✔', 'ok'); });
+    }));
+    $$('[data-delimg]', main).forEach((b) => (b.onclick = () => {
+      if (confirm('Gruppenbild entfernen? Die Smallgroup kann bei der Start-Challenge ein neues hochladen, solange sie nicht bewertet ist.')) {
+        busy(b, async () => { await api('DELETE', `/api/admin/groups/${b.dataset.delimg}/image`); toast('Entfernt ✔', 'ok'); await load(); });
+      }
     }));
     $$('[data-verify]', main).forEach((b) => (b.onclick = () => busy(b, async () => {
       await api('PUT', `/api/admin/users/${b.dataset.verify}`, { verified: true });
@@ -2109,7 +2157,7 @@ async function viewBeamer(main) {
     if (!g) {
       body = lb && !lb.hidden && lb.groups.length ? html`
         <div class="b-main"><div><h1 style="margin-bottom:4vh">Rangliste</h1>
-          <div class="b-lb">${lb.groups.slice(0, 8).map((x, i) => html`<div class="r"><b>${medal(i)}</b><span style="text-align:left">${x.name}</span><b>${x.total}</b></div>`)}</div></div></div>`
+          <div class="b-lb">${lb.groups.slice(0, 8).map((x, i) => html`<div class="r"><b>${medal(i)}</b><span class="b-name">${groupAvatar(x, 'lg')}<span>${x.name}</span></span><b>${x.total}</b></div>`)}</div></div></div>`
         : html`<div class="b-main"><div><img class="b-logo" src="logo.png" alt=""><h1>Jesus First Camp</h1><div class="b-sub">ICF Youth Zürich · 26/27</div></div></div>`;
     } else if (!r || r.phase === 'scored') {
       const ranking = s.groups.map((x) => ({ ...x, total: s.totals[x.id] || 0 })).sort((a, b) => b.total - a.total);
