@@ -108,6 +108,13 @@ function clearGroupImage(where, ...params) {
 }
 
 // ---------- Abfragen ----------
+// Antwortfelder einer Challenge: [{ q: Frage/Aufgabe, a: Lösung }] – die Lösung sieht nur der Admin (bzw. alle nach der Deadline)
+const parseJson = (v, fallback) => { try { const x = JSON.parse(v); return Array.isArray(x) ? x : fallback; } catch { return fallback; } };
+const parseQuestions = (v) => parseJson(v, []).filter((x) => x && typeof x.q === 'string')
+  .map((x) => ({ q: x.q, a: typeof x.a === 'string' ? x.a : '' }));
+const parseAnswers = (v) => parseJson(v, []).map((x) => (typeof x === 'string' ? x : ''));
+// Eingereicht = mindestens ein Foto/Video oder eine Antwort
+const SUBMITTED = (s) => `(${s}.answers <> '[]' OR EXISTS (SELECT 1 FROM photos px WHERE px.submission_id = ${s}.id))`;
 function meData(u) {
   const group = u.group_id ? one(`SELECT id, name, join_code AS code, created_by, ${imgUrl('image')} AS image FROM groups WHERE id = ?`, u.group_id) : null;
   if (group) {
@@ -136,11 +143,15 @@ const photosOf = (submissionId) => all(`SELECT ${PHOTO_COLS}
 
 function submissionsFor(where, ...params) {
   const subs = all(`SELECT s.id, s.challenge_id AS challengeId, c.title AS challengeTitle, c.points AS maxPoints, c.kind,
-      s.group_id AS groupId, g.name AS groupName, s.comment, s.points, s.updated_at AS updatedAt
+      s.group_id AS groupId, g.name AS groupName, s.comment, s.points, s.updated_at AS updatedAt, s.answers, c.questions
     FROM submissions s JOIN groups g ON g.id = s.group_id JOIN challenges c ON c.id = s.challenge_id
-    WHERE ${where} AND EXISTS (SELECT 1 FROM photos p WHERE p.submission_id = s.id)
+    WHERE ${where} AND ${SUBMITTED('s')}
     ORDER BY (s.points IS NOT NULL), s.updated_at DESC`, ...params);
-  for (const s of subs) s.photos = photosOf(s.id);
+  for (const s of subs) {
+    s.photos = photosOf(s.id);
+    s.questions = parseQuestions(s.questions);
+    s.answers = parseAnswers(s.answers);
+  }
   return subs;
 }
 
@@ -352,14 +363,14 @@ export function apiRouter({ io, game }) {
   r.get('/challenges', requireUser, (req, res) => {
     const admin = req.user.role === 'admin';
     res.json(all(`SELECT c.id, c.title, c.description, c.points, c.deadline, c.published, c.kind, c.group_photo AS groupPhoto,
+        ${admin ? 'c.publish_at AS publishAt,' : ''} json_array_length(c.questions) AS questionCount,
+        CASE WHEN s.answers IS NOT NULL AND s.answers <> '[]' THEN 1 ELSE 0 END AS myAnswers,
         CASE WHEN c.image IS NULL THEN NULL ELSE '/uploads/' || c.image END AS image,
         CASE WHEN c.image IS NULL THEN NULL ELSE '/uploads/' || COALESCE(c.thumb, c.image) END AS thumb,
         s.points AS myPoints,
         (SELECT COUNT(*) FROM photos p WHERE p.submission_id = s.id) AS myPhotos,
-        (SELECT COUNT(*) FROM submissions s2 WHERE s2.challenge_id = c.id AND s2.points IS NULL
-           AND EXISTS (SELECT 1 FROM photos p2 WHERE p2.submission_id = s2.id)) AS pending,
-        (SELECT COUNT(*) FROM submissions s3 WHERE s3.challenge_id = c.id
-           AND EXISTS (SELECT 1 FROM photos p3 WHERE p3.submission_id = s3.id)) AS submitted
+        (SELECT COUNT(*) FROM submissions s2 WHERE s2.challenge_id = c.id AND s2.points IS NULL AND ${SUBMITTED('s2')}) AS pending,
+        (SELECT COUNT(*) FROM submissions s3 WHERE s3.challenge_id = c.id AND ${SUBMITTED('s3')}) AS submitted
       FROM challenges c LEFT JOIN submissions s ON s.challenge_id = c.id AND s.group_id = ?
       ${admin ? '' : 'WHERE c.published = 1'}
       ORDER BY c.created_at DESC`, req.user.group_id ?? -1));
@@ -367,14 +378,22 @@ export function apiRouter({ io, game }) {
 
   r.get('/challenges/:id', requireUser, (req, res) => {
     const admin = req.user.role === 'admin';
-    const c = one(`SELECT id, title, description, points, deadline, published, kind, group_photo AS groupPhoto,
+    const c = one(`SELECT id, title, description, points, deadline, published, kind, group_photo AS groupPhoto, questions,
+        publish_at AS publishAt, publish_announce AS publishAnnounce, publish_push AS publishPush,
         CASE WHEN image IS NULL THEN NULL ELSE '/uploads/' || image END AS image
       FROM challenges WHERE id = ? ${admin ? '' : 'AND published = 1'}`, int(req.params.id));
     if (!c) throw new HttpError(404, 'Challenge nicht gefunden');
+    // Lösungen: Admin immer, alle anderen erst nach der Deadline
+    const showSolutions = admin || (c.deadline && now() > c.deadline);
+    c.questions = parseQuestions(c.questions).map((x) => (showSolutions ? x : { q: x.q }));
+    if (!admin) { delete c.publishAt; delete c.publishAnnounce; delete c.publishPush; }
     const mine = req.user.group_id
-      ? one('SELECT id, comment, points FROM submissions WHERE challenge_id = ? AND group_id = ?', c.id, req.user.group_id)
+      ? one('SELECT id, comment, points, answers FROM submissions WHERE challenge_id = ? AND group_id = ?', c.id, req.user.group_id)
       : null;
-    if (mine) mine.photos = photosOf(mine.id);
+    if (mine) {
+      mine.photos = photosOf(mine.id);
+      mine.answers = parseAnswers(mine.answers);
+    }
     res.json({ challenge: c, mine, all: admin ? submissionsFor('s.challenge_id = ?', c.id) : undefined });
   });
 
@@ -421,9 +440,39 @@ export function apiRouter({ io, game }) {
     res.json({ ok: true });
   });
 
+  // Antwortfelder ausfüllen (jede Person der Smallgroup kann speichern, bis zur Bewertung bzw. Deadline)
+  r.put('/challenges/:id/answers', requireUser, (req, res) => {
+    if (!req.user.group_id) throw bad('Du bist in keiner Smallgroup');
+    const c = one('SELECT id, deadline, questions FROM challenges WHERE id = ? AND published = 1', int(req.params.id));
+    if (!c) throw new HttpError(404, 'Challenge nicht gefunden');
+    if (c.deadline && now() > c.deadline) throw bad('Die Deadline für diese Challenge ist vorbei');
+    const n = parseQuestions(c.questions).length;
+    if (!n) throw bad('Diese Challenge hat keine Antwortfelder');
+    // answers: Liste (alle ersetzen) oder { "0": "…", "3": "…" } (nur diese Felder – so überschreiben sich
+    // zwei Personen derselben Smallgroup nicht gegenseitig, wenn sie gleichzeitig verschiedene Felder ausfüllen)
+    const raw = req.body?.answers;
+    if (!raw || typeof raw !== 'object') throw bad('Keine Antworten erhalten');
+    const clean = (v) => String(v ?? '').trim().slice(0, 500);
+    let answers;
+    tx(() => {
+      run(`INSERT INTO submissions (challenge_id, group_id, updated_at) VALUES (?, ?, ?)
+           ON CONFLICT(challenge_id, group_id) DO NOTHING`, c.id, req.user.group_id, now());
+      const s = one('SELECT id, points, answers FROM submissions WHERE challenge_id = ? AND group_id = ?', c.id, req.user.group_id);
+      if (s.points !== null) throw bad('Eure Einreichung wurde schon bewertet');
+      const cur = parseAnswers(s.answers);
+      answers = Array.from({ length: n }, (_, i) => cur[i] || '');
+      if (Array.isArray(raw)) answers = answers.map((_, i) => clean(raw[i]));
+      else for (const [k, v] of Object.entries(raw)) { const i = Number(k); if (Number.isInteger(i) && i >= 0 && i < n) answers[i] = clean(v); }
+      run('UPDATE submissions SET answers = ?, updated_at = ? WHERE id = ?', answers.some(Boolean) ? JSON.stringify(answers) : '[]', now(), s.id);
+    });
+    refresh('submissions');
+    io.to(`group:${req.user.group_id}`).emit('answers:saved', { challengeId: c.id, userId: req.user.id, by: req.user.display_name });
+    res.json({ ok: true, answers });
+  });
+
   r.put('/challenges/:id/comment', requireUser, (req, res) => {
     const s = one('SELECT id FROM submissions WHERE challenge_id = ? AND group_id = ?', int(req.params.id), req.user.group_id ?? -1);
-    if (!s) throw bad('Ladet zuerst ein Bild hoch');
+    if (!s) throw bad('Ladet zuerst ein Bild hoch oder speichert eure Antworten');
     run('UPDATE submissions SET comment = ?, updated_at = ? WHERE id = ?', String(req.body?.comment || '').trim().slice(0, 500), now(), s.id);
     res.json({ ok: true });
   });
@@ -587,12 +636,16 @@ export function apiRouter({ io, game }) {
     published: b.published === '0' || b.published === false ? 0 : 1,
     kind: b.kind === 'task' ? 'task' : 'challenge',
     groupPhoto: b.groupPhoto === '1' || b.groupPhoto === true ? 1 : 0,
+    questions: JSON.stringify(parseQuestions(typeof b.questions === 'string' ? b.questions : JSON.stringify(b.questions || []))
+      .map((x) => ({ q: x.q.trim().slice(0, 1500), a: x.a.trim().slice(0, 300) })).filter((x) => x.q).slice(0, 30)),
+    // Geplantes Freischalten (nur für Entwürfe); Ankündigung/Push dann gemäss den Häkchen
+    publishAt: b.published === '0' || b.published === false ? parseDeadline(b.publishAt) : null,
+    publishAnnounce: b.announce === '1' ? 1 : 0,
+    publishPush: b.push === '1' ? 1 : 0,
   });
   const coverUpload = upload.fields([{ name: 'image', maxCount: 1 }, { name: 'thumb', maxCount: 1 }]);
   // Neue (sichtbare) Challenge auf Wunsch auf der Startseite ankündigen und/oder per Push melden
-  const announceChallenge = (req, id, f) => {
-    const wantAnnounce = req.body?.announce === '1';
-    const wantPush = req.body?.push === '1';
+  const announceNew = ({ id, f, wantAnnounce, wantPush, userId }) => {
     if (!f.published || (!wantAnnounce && !wantPush)) return null;
     return announce({
       title: `${f.kind === 'task' ? 'Neuer Task' : 'Neue Challenge'}: ${f.title}`,
@@ -600,9 +653,30 @@ export function apiRouter({ io, game }) {
       kind: 'challenge',
       link: `#/challenges/${id}`,
       push: wantPush,
-      userId: req.user.id,
+      userId,
     });
   };
+  const announceChallenge = (req, id, f) => announceNew({
+    id, f, wantAnnounce: req.body?.announce === '1', wantPush: req.body?.push === '1', userId: req.user.id,
+  });
+  // Geplantes Freischalten: alle 20 s (und gleich beim Start) fällige Entwürfe veröffentlichen
+  async function publishDue() {
+    const due = all(`SELECT id, title, description, kind, publish_announce, publish_push FROM challenges
+      WHERE published = 0 AND publish_at IS NOT NULL AND publish_at <= ?`, now());
+    if (!due.length) return;
+    const adminId = one("SELECT id FROM users WHERE role = 'admin' ORDER BY id LIMIT 1")?.id ?? null;
+    for (const c of due) {
+      run('UPDATE challenges SET published = 1, publish_at = NULL, created_at = ? WHERE id = ? AND published = 0', now(), c.id);
+      console.log(`⏰ Automatisch freigeschaltet: ${c.title}`);
+      await announceNew({ id: c.id, f: { ...c, published: 1 }, wantAnnounce: !!c.publish_announce, wantPush: !!c.publish_push, userId: adminId })
+        ?.catch((e) => console.error('Ankündigung fehlgeschlagen:', e.message));
+    }
+    refresh('challenges');
+    refresh('gallery');
+  }
+  const publishTick = () => publishDue().catch((e) => console.error('Geplantes Freischalten:', e.message));
+  setTimeout(publishTick, 1000);
+  setInterval(publishTick, 20_000).unref?.();
   a.post('/challenges', coverUpload, async (req, res) => {
     let id;
     let f;
@@ -610,9 +684,10 @@ export function apiRouter({ io, game }) {
       f = challengeFields(req.body || {});
       const img = req.files?.image?.[0]?.filename ?? null;
       const thumb = img ? req.files?.thumb?.[0]?.filename ?? null : null;
-      id = run(`INSERT INTO challenges (title, description, points, deadline, published, kind, group_photo, image, thumb, created_at)
-                      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`, f.title, f.description, f.points, f.deadline, f.published, f.kind, f.groupPhoto,
-      img, thumb, now()).id;
+      id = run(`INSERT INTO challenges (title, description, points, deadline, published, kind, group_photo, questions,
+                      publish_at, publish_announce, publish_push, image, thumb, created_at)
+                      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`, f.title, f.description, f.points, f.deadline, f.published, f.kind,
+      f.groupPhoto, f.questions, f.publishAt, f.publishAnnounce, f.publishPush, img, thumb, now()).id;
       refresh('challenges');
     } catch (e) { cleanupUploads(req); throw e; }
     const ann = await announceChallenge(req, id, f);
@@ -632,7 +707,9 @@ export function apiRouter({ io, game }) {
         thumb = newImg ? req.files?.thumb?.[0]?.filename ?? null : null;
       }
       run(`UPDATE challenges SET title = ?, description = ?, points = ?, deadline = ?, published = ?, kind = ?, group_photo = ?,
-        image = ?, thumb = ? WHERE id = ?`, f.title, f.description, f.points, f.deadline, f.published, f.kind, f.groupPhoto, image, thumb, c.id);
+        questions = ?, publish_at = ?, publish_announce = ?, publish_push = ?, image = ?, thumb = ? WHERE id = ?`,
+      f.title, f.description, f.points, f.deadline, f.published, f.kind, f.groupPhoto, f.questions,
+      f.publishAt, f.publishAnnounce, f.publishPush, image, thumb, c.id);
       refresh('challenges');
       refresh('gallery');
       const ann = await announceChallenge(req, c.id, f);
@@ -644,13 +721,26 @@ export function apiRouter({ io, game }) {
     const c = one('SELECT id, title, description, published, kind FROM challenges WHERE id = ?', int(req.params.id));
     if (!c) throw new HttpError(404, 'Challenge nicht gefunden');
     if (c.published) throw bad('Diese Challenge ist schon sichtbar');
-    run('UPDATE challenges SET published = 1, created_at = ? WHERE id = ?', now(), c.id);
+    run('UPDATE challenges SET published = 1, publish_at = NULL, created_at = ? WHERE id = ?', now(), c.id);
     refresh('challenges');
     refresh('gallery');
     const flag = (v) => (v === true || v === '1' ? '1' : '0');
     req.body = { announce: flag(req.body?.announce), push: flag(req.body?.push) };
     const ann = await announceChallenge(req, c.id, { ...c, published: 1 });
     res.json({ ok: true, push: ann?.push ?? null });
+  });
+  // Entwurf zu einem Zeitpunkt automatisch freischalten lassen (publishAt leer = Planung aufheben)
+  a.post('/challenges/:id/schedule', (req, res) => {
+    const c = one('SELECT id, published FROM challenges WHERE id = ?', int(req.params.id));
+    if (!c) throw new HttpError(404, 'Challenge nicht gefunden');
+    if (c.published) throw bad('Diese Challenge ist schon sichtbar');
+    const at = parseDeadline(req.body?.publishAt);
+    const flag = (v) => (v === true || v === '1' ? 1 : 0);
+    run('UPDATE challenges SET publish_at = ?, publish_announce = ?, publish_push = ? WHERE id = ?',
+      at, flag(req.body?.announce), flag(req.body?.push), c.id);
+    refresh('challenges');
+    if (at && at <= now()) publishTick();
+    res.json({ ok: true, publishAt: at });
   });
   a.delete('/challenges/:id', (req, res) => {
     const c = one('SELECT id, image, thumb FROM challenges WHERE id = ?', int(req.params.id));

@@ -431,3 +431,15 @@ input[type=datetime-local].input::-webkit-date-and-time-value { text-align: left
 .status-line { display: flex; flex-wrap: wrap; gap: 6px 16px; margin-bottom: 14px; padding: 10px 14px; }
 .warn-text { color: #ffb020; font-weight: 800; }
 .mail-warn { border-color: #ffb020; }
+
+/* Antwortfelder (Rätsel & Quiz) */
+.qa { display: grid; gap: 6px; }
+.qa + .qa { border-top: 1px solid var(--line); padding-top: 12px; }
+.qa-q { display: block; font-size: 15px; line-height: 1.45; }
+.qa-q span { white-space: pre-line; }
+.qa-a { background: var(--surface-2); border-radius: 10px; padding: 9px 12px; white-space: pre-line; overflow-wrap: anywhere; }
+.qa-sol { font-size: 14px; color: var(--muted); }
+.qa-list { display: grid; gap: 10px; margin: 4px 0 12px; }
+.qa.admin + .qa.admin { padding-top: 10px; }
+.q-row { display: grid; gap: 8px; padding: 12px; border: 1px dashed var(--line); border-radius: 12px; }
+.qa textarea.input { min-height: 54px; }

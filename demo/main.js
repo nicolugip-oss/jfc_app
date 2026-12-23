@@ -9,7 +9,7 @@ import { artFiles } from './art.js';
 import { CHALLENGE_PRESETS } from '../server/challenge-presets.js';
 
 // Wird die Version erhöht, bekommen alle Demo-Geräte frische Beispieldaten
-const SEED_VERSION = 6;
+const SEED_VERSION = 7;
 
 // Einstellungen wie in der .env – im Demo ohne Mails
 globalThis.__DEMO_ENV = { DEMO: '1', EMAIL_VERIFICATION: 'off', ADMIN_USERNAME: 'admin', ADMIN_PASSWORD: 'admin', DATA_DIR: 'data' };
@@ -297,21 +297,25 @@ async function seed() {
   run('UPDATE groups SET created_by = ? WHERE id = ?', elia, g3);
 
   // Die festen Camp-Challenges (server/challenge-presets.js) – im Demo direkt sichtbar
-  const challenge = async (n, { title, description, points, variant, kind = 'challenge', groupPhoto }, deadline) => {
+  const challenge = async (n, { title, description, points, variant, kind = 'challenge', groupPhoto, questions = [] }, deadline, plannedAt = null) => {
     // Titelbild im JFC-Stil – derselbe Generator wie im Admin-Formular
     const cover = await coverFiles(title, variant, kind);
     const file = `${fileId()}.jpg`;
     const thumb = `${fileId()}.jpg`;
     files.put(file, cover.image);
     files.put(thumb, cover.thumb);
-    return run(`INSERT INTO challenges (title, description, points, deadline, published, kind, group_photo, image, thumb, created_at)
-      VALUES (?, ?, ?, ?, 1, ?, ?, ?, ?, ?)`, title, description, points, deadline, kind, groupPhoto ? 1 : 0, file, thumb, now - (12 + n) * H).id;
+    // plannedAt: Entwurf, der automatisch freigeschaltet wird (zeigt das geplante Freischalten im Admin-Bereich)
+    return run(`INSERT INTO challenges (title, description, points, deadline, published, kind, group_photo, questions,
+      publish_at, publish_announce, publish_push, image, thumb, created_at)
+      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, 1, 1, ?, ?, ?)`, title, description, points, deadline, plannedAt ? 0 : 1, kind, groupPhoto ? 1 : 0,
+    JSON.stringify(questions), plannedAt, file, thumb, now - (12 + n) * H).id;
   };
   // Deadlines nach Slug (alles andere ohne Deadline)
-  const deadlineOf = { 'camp-news': now + 30 * H, 'no-talent-talent-show': now + 2 * 24 * H, 'kreuzwortraetsel-des-tages': now + 10 * H,
-    'rainbow-hunt': now + 20 * H };
+  const deadlineOf = { 'camp-news': now + 30 * H, 'no-talent-talent-show': now + 2 * 24 * H, 'black-stories-quiz': now + 10 * H,
+    'wer-bin-ich-quiz': now + 34 * H, 'rainbow-hunt': now + 20 * H };
+  const plannedOf = { 'task-countdown-2027': now + 26 * H };
   const ids = {};
-  for (const [n, p] of CHALLENGE_PRESETS.entries()) ids[p.slug] = await challenge(n, p, deadlineOf[p.slug] ?? null);
+  for (const [n, p] of CHALLENGE_PRESETS.entries()) ids[p.slug] = await challenge(n, p, deadlineOf[p.slug] ?? null, plannedOf[p.slug] ?? null);
   const preset = (slug) => ({ id: ids[slug], title: CHALLENGE_PRESETS.find((p) => p.slug === slug).title });
 
   // Ankündigungen: eine neue Challenge + das Quick-Event "Ping Pong Battle"
@@ -327,9 +331,9 @@ async function seed() {
     battle.getTime(), 'Foyer The Hall', admin, now - 10 * 60_000);
 
   // Einreichungen der Bot-Smallgroups mit generierten Bildern passend zur Challenge
-  const submit = async (cid, title, scene, gid, uid, groupName, count, points, comment, { task = false, groupPhoto = false } = {}) => {
-    const sid = run('INSERT INTO submissions (challenge_id, group_id, comment, points, updated_at) VALUES (?, ?, ?, ?, ?)',
-      cid, gid, comment, points, now - 2 * H).id;
+  const submit = async (cid, title, scene, gid, uid, groupName, count, points, comment, { task = false, groupPhoto = false, answers = [] } = {}) => {
+    const sid = run('INSERT INTO submissions (challenge_id, group_id, comment, points, answers, updated_at) VALUES (?, ?, ?, ?, ?, ?)',
+      cid, gid, comment, points, JSON.stringify(answers), now - 2 * H).id;
     for (let i = 0; i < count; i++) {
       const img = await storeArt(scene, gid * 10 + cid + i, groupName.toUpperCase());
       run('INSERT INTO photos (submission_id, user_id, file, thumb, created_at) VALUES (?, ?, ?, ?, ?)', sid, uid, img.file, img.thumb, now - 2 * H + i);
@@ -354,11 +358,15 @@ async function seed() {
   await submit(flash.id, flash.title, 'flashmob', g2, mia, 'Davids Crew', 1, 100, 'Über 40 Leute im Foyer 🎶', { task: true });
   const news = preset('camp-news');
   const rainbow = preset('rainbow-hunt');
-  const cross = preset('kreuzwortraetsel-des-tages');
+  const black = preset('black-stories-quiz');
+  const who = preset('wer-bin-ich-quiz');
   await submit(news.id, news.title, 'news', g2, noah, 'Davids Crew', 1, 90, 'Unsere Sendung mit Wetterbericht aus dem Foyer 🎤');
   await submit(rainbow.id, rainbow.title, 'rainbow', g2, mia, 'Davids Crew', 1, 70, 'Alle sieben gefunden 🌈');
   await submit(rainbow.id, rainbow.title, 'rainbow', g3, elia, 'Salz & Licht', 1, null, 'Indigo war am schwierigsten 😅');
-  await submit(cross.id, cross.title, 'crossword', g3, sara, 'Salz & Licht', 1, null, 'Lösungswort: HOFFNUNG');
+  // Antwortfelder: Salz & Licht wartet auf die Bewertung (Admin sieht den Abgleich mit der Lösung), Davids Crew ist bewertet
+  await submit(black.id, black.title, null, g3, sara, 'Salz & Licht', 0, null, '',
+    { answers: ['Usa wollte die Bundeslade festhalten', 'Belsazar – die Schrift an der Wand', 'Die Frau von Noah?'] });
+  await submit(who.id, who.title, null, g2, noah, 'Davids Crew', 0, 50, '', { answers: ['Josef', 'David', 'Jonas', 'Esther', 'Samson'] });
 
   // Fotos vom ICF-Youth-Team (in der Galerie mit Namen "ICF Youth")
   const official = [
