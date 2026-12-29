@@ -1003,7 +1003,7 @@ async function viewHome(main) {
           <div class="stat"><div class="n">${lb.hidden ? '?' : rankIdx >= 0 ? `${rankIdx + 1}.` : '–'}</div><div class="l">Rang von ${lb.hidden ? '?' : lb.groups.length}</div></div>
         </div>
         <div class="card section">
-          <div class="row between"><div class="row" style="gap:10px">${groupAvatar(g)}<h3 style="margin:0">${g.name}</h3></div><button class="btn sm ghost" data-switch>Wechseln</button></div>
+          <div class="row between"><div class="row" style="gap:10px">${g.image ? html`<button type="button" class="gav-btn" data-mypic aria-label="Gruppenbild gross anzeigen">${groupAvatar(g)}</button>` : groupAvatar(g)}<h3 style="margin:0">${g.name}</h3></div><button class="btn sm ghost" data-switch>Wechseln</button></div>
           ${!g.image && startCh ? html`<a class="small" href="#/challenges/${startCh.id}" style="display:block;margin-top:8px">🖼️ Noch kein Gruppenbild – ladet bei der Start-Challenge euer Foto hoch →</a>` : ''}
           <div class="chips" style="margin:12px 0">${g.members.map((m) => html`<span class="chip ${m.id === me.user.id ? 'me' : ''}">${m.name}</span>`)}</div>
           ${g.members.length <= 1 ? html`<p class="small muted">Noch bist du allein – lade deine Smallgroup ein!</p>` : ''}
@@ -1033,6 +1033,7 @@ async function viewHome(main) {
     bindPushPrompt(main, () => load().catch(() => {}));
 
     $('[data-share]', main)?.addEventListener('click', () => shareCode(g));
+    $('[data-mypic]', main)?.addEventListener('click', () => openLightbox([{ full: g.imageFull || g.image, cap: g.name }], 0));
     $('[data-invite-qr]', main)?.addEventListener('click', () => inviteQr(g));
     $('[data-switch]', main)?.addEventListener('click', switchGroupModal);
     const gf = $('#gf', main);
@@ -1494,29 +1495,42 @@ async function viewLeaderboard(main) {
       return;
     }
     const myId = S.me.group?.id;
+    // Alle Gruppenbilder in Ranglisten-Reihenfolge (zum Durchwischen in der Grossansicht)
+    const pics = lb.groups.map((g, i) => ({ g, i })).filter(({ g }) => g.image);
+    const picItems = pics.map(({ g, i }) => ({ full: g.imageFull || g.image, cap: g.name, sub: `${i + 1}. Platz · ${g.total} Punkte` }));
+    const showPics = (gid) => openLightbox(picItems.map((x) => ({ ...x })), Math.max(0, pics.findIndex(({ g }) => g.id === gid)));
     set(main, html`
       <div class="row between" style="margin-bottom:14px"><h1 style="margin:0">Rangliste</h1>
         ${isAdmin() ? html`<button class="btn sm" data-toggle>${lb.hidden ? '🙈 Versteckt – zeigen' : '👀 Sichtbar – verstecken'}</button>` : ''}</div>
+      ${pics.length ? html`<button class="btn block lb-pics-btn" data-allpics>🖼️ Alle Gruppenbilder ansehen (${pics.length})</button>` : ''}
       <div class="lb">
         ${lb.groups.length ? lb.groups.map((g, i) => html`
           <div class="card lb-row ${g.id === myId ? 'me' : ''}" data-g="${g.id}">
             <div class="lb-rank">${medal(i)}</div>
-            ${groupAvatar(g)}
+            ${g.image ? html`<button type="button" class="gav-btn" data-gimg="${g.id}" aria-label="Gruppenbild von ${g.name} gross anzeigen">${groupAvatar(g)}</button>` : groupAvatar(g)}
             <div class="grow"><b>${g.name}</b><div class="small muted">${plural(g.members, 'Person', 'Personen')}</div></div>
             <div class="lb-pts">${g.total}</div>
             <div class="lb-detail ${open.has(g.id) ? '' : 'hidden'}" data-detail="${g.id}">
+              ${g.image ? html`<button type="button" class="lb-gpic" data-gimg="${g.id}" aria-label="Gruppenbild gross anzeigen">
+                <img data-src="${g.imageFull || g.image}" alt="Gruppenbild ${g.name}"></button>` : ''}
               📸 Challenges ${g.challenge} · 🔤 Spiel ${g.game} · ⭐ Bonus & Tasks ${g.bonus}
               ${g.id === myId || isAdmin() ? html`<ul class="ledger" data-ledger="${g.id}"></ul>` : ''}
             </div>
           </div>`) : html`<div class="card empty">Noch keine Smallgroups.</div>`}
       </div>`);
-    $$('[data-g]', main).forEach((row) => (row.onclick = () => {
+    // Bild erst laden, wenn die Zeile aufgeklappt wird (spart Daten bei vielen Smallgroups)
+    const loadPic = (gid) => { const img = $(`[data-detail="${gid}"] img[data-src]`, main); if (img && !img.getAttribute('src')) img.src = img.dataset.src; };
+    $$('[data-g]', main).forEach((row) => (row.onclick = (e) => {
+      const pic = e.target.closest('[data-gimg]');
+      if (pic) return showPics(Number(pic.dataset.gimg));
       const gid = Number(row.dataset.g);
       if (open.has(gid)) open.delete(gid); else open.add(gid);
       $(`[data-detail="${gid}"]`, main).classList.toggle('hidden', !open.has(gid));
-      if (open.has(gid)) loadLedger(gid);
+      if (open.has(gid)) { loadLedger(gid); loadPic(gid); }
     }));
-    open.forEach(loadLedger);
+    open.forEach((gid) => { loadLedger(gid); loadPic(gid); });
+    const ap = $('[data-allpics]', main);
+    if (ap) ap.onclick = () => showPics(pics[0].g.id);
     const t = $('[data-toggle]', main);
     if (t) t.onclick = () => busy(t, async () => { await api('POST', '/api/admin/settings', { leaderboardHidden: !lb.hidden }); await load(); });
   }

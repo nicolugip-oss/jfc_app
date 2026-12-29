@@ -166,6 +166,7 @@ addColumn('challenges', 'kind', "TEXT NOT NULL DEFAULT 'challenge'"); // challen
 addColumn('challenges', 'group_photo', 'INTEGER NOT NULL DEFAULT 0');   // 1 = hochgeladenes Foto wird Smallgroup-Bild
 addColumn('groups', 'image', 'TEXT');                                    // Profilbild der Smallgroup (Datei in UPLOAD_DIR)
 addColumn('groups', 'image_src', 'TEXT');                                // Foto (Dateiname), aus dem das Profilbild stammt
+addColumn('groups', 'image_full', 'TEXT');                               // Profilbild in voller Grösse (Grossansicht in der Rangliste)
 addColumn('challenges', 'questions', "TEXT NOT NULL DEFAULT '[]'");     // Antwortfelder: JSON [{ q: Frage, a: Lösung (nur Admin) }]
 addColumn('challenges', 'publish_at', 'INTEGER');                        // Entwurf automatisch freischalten (Zeitpunkt)
 addColumn('challenges', 'publish_announce', 'INTEGER NOT NULL DEFAULT 0'); // … dann auf der Startseite ankündigen

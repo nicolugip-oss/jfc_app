@@ -90,21 +90,36 @@ const uploadedFiles = (req) => [
 ];
 const cleanupUploads = (req) => uploadedFiles(req).forEach((f) => removeFile(f.filename));
 // Profilbild der Smallgroup: Kopie des Fotos anlegen (bleibt, auch wenn das Challenge-Foto gelöscht wird)
-// srcFile = Dateiname des Challenge-Fotos: wird dieses Foto gelöscht, verschwindet auch das Profilbild.
-function setGroupImage(groupId, src, srcFile) {
+// src = Vorschaubild (für die runden Bilder), srcFile = Challenge-Foto in voller Grösse (für die Grossansicht).
+// Wird das Challenge-Foto gelöscht, verschwindet auch das Profilbild.
+const copyUpload = (src) => {
   const file = crypto.randomBytes(16).toString('hex') + (path.extname(src) || '.jpg');
   fs.copyFileSync(path.join(UPLOAD_DIR, path.basename(src)), path.join(UPLOAD_DIR, file));
-  const old = one('SELECT image FROM groups WHERE id = ?', groupId)?.image;
-  run('UPDATE groups SET image = ?, image_src = ? WHERE id = ?', file, srcFile, groupId);
-  removeFile(old);
+  return file;
+};
+function setGroupImage(groupId, src, srcFile) {
+  const image = copyUpload(src);
+  const full = srcFile && srcFile !== src ? copyUpload(srcFile) : null;
+  const old = one('SELECT image, image_full FROM groups WHERE id = ?', groupId);
+  run('UPDATE groups SET image = ?, image_full = ?, image_src = ? WHERE id = ?', image, full, srcFile, groupId);
+  removeFile(old?.image);
+  removeFile(old?.image_full);
 }
 function clearGroupImage(where, ...params) {
-  const gs = all(`SELECT id, image FROM groups WHERE image IS NOT NULL AND ${where}`, ...params);
+  const gs = all(`SELECT id, image, image_full FROM groups WHERE image IS NOT NULL AND ${where}`, ...params);
   for (const g of gs) {
-    run('UPDATE groups SET image = NULL, image_src = NULL WHERE id = ?', g.id);
+    run('UPDATE groups SET image = NULL, image_full = NULL, image_src = NULL WHERE id = ?', g.id);
     removeFile(g.image);
+    removeFile(g.image_full);
   }
   return gs.length;
+}
+// Gruppenbilder von vor diesem Update hatten nur das Vorschaubild → Grossansicht aus dem Original-Foto nachrüsten
+function backfillGroupImages() {
+  for (const g of all('SELECT id, image_src FROM groups WHERE image IS NOT NULL AND image_full IS NULL AND image_src IS NOT NULL')) {
+    if (!fs.existsSync(path.join(UPLOAD_DIR, path.basename(g.image_src)))) continue;
+    run('UPDATE groups SET image_full = ? WHERE id = ?', copyUpload(g.image_src), g.id);
+  }
 }
 
 // ---------- Abfragen ----------
@@ -116,7 +131,8 @@ const parseAnswers = (v) => parseJson(v, []).map((x) => (typeof x === 'string' ?
 // Eingereicht = mindestens ein Foto/Video oder eine Antwort
 const SUBMITTED = (s) => `(${s}.answers <> '[]' OR EXISTS (SELECT 1 FROM photos px WHERE px.submission_id = ${s}.id))`;
 function meData(u) {
-  const group = u.group_id ? one(`SELECT id, name, join_code AS code, created_by, ${imgUrl('image')} AS image FROM groups WHERE id = ?`, u.group_id) : null;
+  const group = u.group_id ? one(`SELECT id, name, join_code AS code, created_by, ${imgUrl('image')} AS image,
+    ${imgUrl('COALESCE(image_full, image)')} AS imageFull FROM groups WHERE id = ?`, u.group_id) : null;
   if (group) {
     group.members = all('SELECT id, display_name AS name FROM users WHERE group_id = ? ORDER BY display_name', group.id);
     group.isCreator = group.created_by === u.id;
@@ -126,7 +142,7 @@ function meData(u) {
 }
 
 function leaderboard() {
-  return all(`SELECT g.id, g.name, ${imgUrl('g.image')} AS image,
+  return all(`SELECT g.id, g.name, ${imgUrl('g.image')} AS image, ${imgUrl('COALESCE(g.image_full, g.image)')} AS imageFull,
       COALESCE(SUM(p.amount), 0) AS total,
       COALESCE(SUM(CASE WHEN p.source = 'challenge' THEN p.amount END), 0) AS challenge,
       COALESCE(SUM(CASE WHEN p.source = 'game' THEN p.amount END), 0) AS game,
@@ -190,6 +206,7 @@ export function apiRouter({ io, game }) {
     }, 300);
   };
   initPush();
+  try { backfillGroupImages(); } catch (e) { console.error('Gruppenbilder nachrüsten:', e.message); }
 
   // Ankündigung speichern, live an alle in der App melden und optional als Push verschicken
   async function announce({ title, body = '', kind = 'info', eventAt = null, location = '', link = null, push = false, userId }) {
@@ -957,7 +974,9 @@ export function apiRouter({ io, game }) {
   a.delete('/groups/:id', (req, res) => {
     const id = int(req.params.id);
     const files = all('SELECT p.file, p.thumb FROM photos p JOIN submissions s ON s.id = p.submission_id WHERE s.group_id = ?', id);
-    removeFile(one('SELECT image FROM groups WHERE id = ?', id)?.image);
+    const gi = one('SELECT image, image_full FROM groups WHERE id = ?', id);
+    removeFile(gi?.image);
+    removeFile(gi?.image_full);
     io.in(`group:${id}`).socketsLeave(`group:${id}`);
     run('DELETE FROM groups WHERE id = ?', id);
     files.forEach((f) => { removeFile(f.file); removeFile(f.thumb); });

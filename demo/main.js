@@ -9,7 +9,7 @@ import { artFiles } from './art.js';
 import { CHALLENGE_PRESETS } from '../server/challenge-presets.js';
 
 // Wird die Version erhöht, bekommen alle Demo-Geräte frische Beispieldaten
-const SEED_VERSION = 7;
+const SEED_VERSION = 8;
 
 // Einstellungen wie in der .env – im Demo ohne Mails
 globalThis.__DEMO_ENV = { DEMO: '1', EMAIL_VERIFICATION: 'off', ADMIN_USERNAME: 'admin', ADMIN_PASSWORD: 'admin', DATA_DIR: 'data' };
@@ -340,8 +340,10 @@ async function seed() {
       // Start-Challenge: Foto wird Profilbild der Smallgroup (Kopie, wie auf dem Server)
       if (groupPhoto && i === 0) {
         const copy = `${fileId()}.jpg`;
+        const full = `${fileId()}.jpg`;
         files.put(copy, files.map.get(img.thumb));
-        run('UPDATE groups SET image = ?, image_src = ? WHERE id = ?', copy, img.file, gid);
+        files.put(full, files.map.get(img.file));
+        run('UPDATE groups SET image = ?, image_full = ?, image_src = ? WHERE id = ?', copy, full, img.file, gid);
       }
     }
     if (points !== null) {
