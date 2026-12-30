@@ -4,6 +4,7 @@
 // Im Demo werden sie direkt veröffentlicht. Texte, Punkte und Deadline kann der Admin jederzeit anpassen.
 // kind: 'task' = Task für Bonuspunkte (läuft das ganze Camp, eigener Abschnitt unter Challenges)
 // groupPhoto: true = das hochgeladene Foto wird das Profilbild der Smallgroup
+// vote: true = Smallgroups bewerten gegenseitig ihre Videos (1–10), Punkte 30/20/15/5 (VOTE_PRIZES in server/routes.js)
 // questions: Antwortfelder [{ q: Frage, a: Lösung }] – Lösungen sieht nur der Admin (Teilnehmende erst nach der Deadline)
 // Neue Einträge kommen auch auf bestehenden Servern dazu (als Entwurf, siehe server/seed.js).
 export const CHALLENGE_PRESETS = [
@@ -101,6 +102,27 @@ Ideen: synchron gähnen, menschliches Tetris, mit einem Löffel auf der Nase ein
   },
 
   // ---------- Tasks für Bonuspunkte (das ganze Camp lang) ----------
+  {
+    slug: 'task-bibel-tiktok',
+    kind: 'task',
+    variant: 3,
+    vote: true, // Smallgroups bewerten gegenseitig ihre Videos (1–10)
+    title: 'Bibel-TikTok',
+    points: 30,
+    description: `Dreht ein lustiges TikTok über eine Geschichte aus der Bibel! 🎬 David gegen Goliath, Jona im Fisch, Noah und die Arche … ihr wählt.
+
+• Ladet euer Video hier hoch (ein Video pro Smallgroup)
+• Schaut hier die Videos der anderen Smallgroups an und gebt jedem 1 bis 10 Punkte
+• Das eigene Video könnt ihr nicht bewerten
+
+So gibt es Bonuspunkte:
+🥇 Bestes Video: 30 Punkte
+🥈 Zweitbestes Video: 20 Punkte
+🥉 Drittbestes Video: 15 Punkte
+👏 Alle anderen Videos: 5 Punkte
+
+Es zählt der Durchschnitt aller Bewertungen.`,
+  },
   {
     slug: 'task-worship-flashmob',
     kind: 'task',

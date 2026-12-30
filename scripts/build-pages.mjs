@@ -20,6 +20,7 @@ const SHIMS = {
 
 fs.rmSync(out, { recursive: true, force: true });
 fs.cpSync(path.join(root, 'public'), out, { recursive: true });
+fs.cpSync(path.join(root, 'demo', 'videos'), path.join(out, 'demo-videos'), { recursive: true }); // Beispiel-Clips für den Task «Bibel-TikTok»
 for (const f of ['sql-wasm.js', 'sql-wasm.wasm']) {
   fs.copyFileSync(path.join(root, 'node_modules', 'sql.js', 'dist', f), path.join(out, f));
 }

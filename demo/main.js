@@ -9,7 +9,7 @@ import { artFiles } from './art.js';
 import { CHALLENGE_PRESETS } from '../server/challenge-presets.js';
 
 // Wird die Version erhöht, bekommen alle Demo-Geräte frische Beispieldaten
-const SEED_VERSION = 8;
+const SEED_VERSION = 9;
 
 // Einstellungen wie in der .env – im Demo ohne Mails
 globalThis.__DEMO_ENV = { DEMO: '1', EMAIL_VERIFICATION: 'off', ADMIN_USERNAME: 'admin', ADMIN_PASSWORD: 'admin', DATA_DIR: 'data' };
@@ -297,7 +297,7 @@ async function seed() {
   run('UPDATE groups SET created_by = ? WHERE id = ?', elia, g3);
 
   // Die festen Camp-Challenges (server/challenge-presets.js) – im Demo direkt sichtbar
-  const challenge = async (n, { title, description, points, variant, kind = 'challenge', groupPhoto, questions = [] }, deadline, plannedAt = null) => {
+  const challenge = async (n, { title, description, points, variant, kind = 'challenge', groupPhoto, vote, questions = [] }, deadline, plannedAt = null) => {
     // Titelbild im JFC-Stil – derselbe Generator wie im Admin-Formular
     const cover = await coverFiles(title, variant, kind);
     const file = `${fileId()}.jpg`;
@@ -306,9 +306,9 @@ async function seed() {
     files.put(thumb, cover.thumb);
     // plannedAt: Entwurf, der automatisch freigeschaltet wird (zeigt das geplante Freischalten im Admin-Bereich)
     return run(`INSERT INTO challenges (title, description, points, deadline, published, kind, group_photo, questions,
-      publish_at, publish_announce, publish_push, image, thumb, created_at)
-      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, 1, 1, ?, ?, ?)`, title, description, points, deadline, plannedAt ? 0 : 1, kind, groupPhoto ? 1 : 0,
-    JSON.stringify(questions), plannedAt, file, thumb, now - (12 + n) * H).id;
+      vote, publish_at, publish_announce, publish_push, image, thumb, created_at)
+      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 1, 1, ?, ?, ?)`, title, description, points, deadline, plannedAt ? 0 : 1, kind, groupPhoto ? 1 : 0,
+    JSON.stringify(questions), vote ? 1 : 0, plannedAt, file, thumb, now - (12 + n) * H).id;
   };
   // Deadlines nach Slug (alles andere ohne Deadline)
   const deadlineOf = { 'camp-news': now + 30 * H, 'no-talent-talent-show': now + 2 * 24 * H, 'black-stories-quiz': now + 10 * H,
@@ -369,6 +369,27 @@ async function seed() {
   await submit(black.id, black.title, null, g3, sara, 'Salz & Licht', 0, null, '',
     { answers: ['Usa wollte die Bundeslade festhalten', 'Belsazar – die Schrift an der Wand', 'Die Frau von Noah?'] });
   await submit(who.id, who.title, null, g2, noah, 'Davids Crew', 0, 50, '', { answers: ['Josef', 'David', 'Jonas', 'Esther', 'Samson'] });
+
+  // Task «Bibel-TikTok»: zwei Videos sind da und bewerten sich gegenseitig, Leas Smallgroup hat noch nicht bewertet
+  const clip = async (name, gid, uid) => {
+    const [video, poster] = await Promise.all(['mp4', 'jpg'].map((ext) => fetch(`demo-videos/${name}.${ext}`).then((r) => {
+      if (!r.ok) throw new Error(`${name}.${ext}: ${r.status}`);
+      return r.blob();
+    })));
+    const [file, thumb] = [`${fileId()}.mp4`, `${fileId()}.jpg`];
+    files.put(file, video);
+    files.put(thumb, poster);
+    const sid = run('INSERT INTO submissions (challenge_id, group_id, updated_at) VALUES (?, ?, ?)', ids['task-bibel-tiktok'], gid, now - H).id;
+    run('INSERT INTO photos (submission_id, user_id, file, thumb, created_at) VALUES (?, ?, ?, ?, ?)', sid, uid, file, thumb, now - H);
+    return sid;
+  };
+  try {
+    const david = await clip('david', g2, mia);
+    const noahs = await clip('noah', g3, elia);
+    const vote = (sid, gid, uid, score) => run('INSERT INTO votes (submission_id, group_id, score, user_id, updated_at) VALUES (?, ?, ?, ?, ?)', sid, gid, score, uid, now - H / 2);
+    vote(david, g3, sara, 9);
+    vote(noahs, g2, noah, 8);
+  } catch (e) { console.warn('Beispiel-Videos fehlen:', e.message); }
 
   // Fotos vom ICF-Youth-Team (in der Galerie mit Namen "ICF Youth")
   const official = [

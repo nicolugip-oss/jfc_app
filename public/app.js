@@ -175,17 +175,20 @@ document.addEventListener('click', (e) => {
   })), imgs.indexOf(img));
 });
 
-function openLightbox(items, index) {
+// opts.footer(item) → HTML unter dem Bild, opts.onFooter(event, item, redraw) → Klicks darin
+function openLightbox(items, index, opts = {}) {
   let i = index;
   const box = document.createElement('div');
   box.className = 'lightbox';
   const show = () => {
     const it = items[i];
+    box.classList.toggle('is-video', !!it.video);
     box.innerHTML = out(html`
       <div class="lb-img">${it.video
         ? html`<video src="${it.full}" poster="${it.poster}" controls playsinline preload="metadata"></video>`
         : html`<img src="${it.full}" alt="">`}</div>
       ${items.length > 1 ? html`<button class="lb-nav lb-prev" data-nav="-1" aria-label="Zurück">‹</button><button class="lb-nav lb-next" data-nav="1" aria-label="Weiter">›</button>` : ''}
+      ${opts.footer ? html`<div class="lb-foot">${opts.footer(it)}</div>` : ''}
       <div class="lb-bar">
         <div class="lb-cap">${it.cap ? html`<b>${it.cap}</b>` : ''}${it.sub ? html`<span class="muted small">${it.sub}</span>` : ''}${items.length > 1 ? html`<div class="muted small">${i + 1} / ${items.length}</div>` : ''}</div>
         ${(isAdmin() || it.mine) && it.id ? html`<button class="btn sm danger" data-lbdel>Löschen</button>` : ''}
@@ -198,10 +201,13 @@ function openLightbox(items, index) {
     if (e.key === 'ArrowLeft') move(-1);
     if (e.key === 'ArrowRight') move(1);
   };
-  const close = () => { box.remove(); document.removeEventListener('keydown', onKey); };
+  const close = () => { box.remove(); document.removeEventListener('keydown', onKey); S.view?.onLightboxClosed?.(); };
   box.addEventListener('click', (e) => {
     const nav = e.target.closest('[data-nav]');
     if (nav) return move(Number(nav.dataset.nav));
+    if (opts.onFooter && e.target.closest('.lb-foot')) {
+      return opts.onFooter(e, items[i], () => { const f = $('.lb-foot', box); if (f) set(f, opts.footer(items[i])); });
+    }
     const del = e.target.closest('[data-lbdel]');
     if (del) {
       const what = items[i].video ? 'Video' : 'Foto';
@@ -379,6 +385,7 @@ function connectSocket() {
       S.view?.onRefresh?.('answers');
     }
   });
+  S.socket.on('vote:saved', (p) => S.view?.onVote?.(p));
   S.socket.on('announcement:new', (p) => {
     if (p.userId === S.me?.user.id) return;
     toast(`${p.kind === 'event' ? '⚡ Quick-Event' : p.kind === 'challenge' ? '📸' : '📢'}: ${p.title}`);
@@ -1020,6 +1027,7 @@ async function viewHome(main) {
     const todo = (c) => c.published && c.myPoints === null && !c.myPhotos && !c.myAnswers;
     const open = challenges.filter((c) => todo(c) && !isTask(c));
     const openTasks = challenges.filter((c) => todo(c) && isTask(c));
+    const toVote = g ? challenges.filter((c) => c.published && c.vote && c.toRate) : [];
     const startCh = challenges.find((c) => c.published && c.groupPhoto);
     const game = S.game?.game;
 
@@ -1060,6 +1068,7 @@ async function viewHome(main) {
           <div class="ch-list" style="margin-top:10px">
             ${open.length ? open.slice(0, 3).map(challengeItem) : html`<div class="card empty">Alles erledigt – stark! 💪</div>`}
           </div>
+          ${toVote.map((c) => html`<a class="card link section tasks-link" href="#/challenges/${c.id}">⭐ <span class="grow"><b>${plural(c.toRate, 'Video', 'Videos')} bewerten</b><br><span class="small muted">«${c.title}» – gebt jedem Video 1 bis 10 Punkte</span></span> →</a>`)}
           ${openTasks.length ? html`<a class="card link section tasks-link" href="#/challenges">⚡ <span class="grow"><b>${plural(openTasks.length, 'Task', 'Tasks')} für Bonuspunkte</b><br><span class="small muted">Das ganze Camp lang – z.B. «${openTasks[0].title}»</span></span> →</a>` : ''}
         </div>
         <div data-gameinfo></div>` : ''}
@@ -1137,7 +1146,13 @@ function challengeStatus(c) {
     return html`${!c.published ? html`<span class="badge">Entwurf</span>` : ''}
       ${!c.published && c.publishAt ? html`<span class="badge accent">⏰ ${fmtDate(c.publishAt)}</span>` : ''}
       ${c.pending ? html`<span class="badge warn">${c.pending} zu bewerten</span>` : ''}
+      ${c.vote && c.published ? html`<span class="badge">${c.voteClosedAt ? '🏁 Abstimmung beendet' : '⭐ Abstimmung läuft'}</span>` : ''}
       <span class="badge">${plural(c.submitted, 'Einreichung', 'Einreichungen')}</span>`;
+  }
+  if (c.vote && c.myPoints === null) {
+    if (c.voteClosedAt) return html`<span class="badge">🏁 Abstimmung beendet</span>`;
+    return html`${c.myPhotos ? html`<span class="badge ok">✔ Video ist drin</span>` : c.deadline && now() > c.deadline ? '' : html`<span class="badge">Offen</span>`}
+      ${c.toRate && S.me?.group ? html`<span class="badge warn">⭐ ${plural(c.toRate, 'Video', 'Videos')} bewerten</span>` : ''}`;
   }
   if (c.myPoints !== null) return html`<span class="badge ok">✔ ${signed(c.myPoints)} Punkte</span>`;
   if (c.myPhotos || c.myAnswers) return html`<span class="badge warn">Eingereicht · wird bewertet</span>`;
@@ -1152,7 +1167,7 @@ function challengeItem(c) {
       <div class="grow">
         <h3>${c.title}</h3>
         <div class="row" style="gap:6px">
-          <span class="badge accent">${isTask(c) ? `+${c.points} Bonus` : `${c.points} Pkt.`}</span>
+          <span class="badge accent">${c.vote ? 'bis ' : ''}${isTask(c) ? `+${c.points} Bonus` : `${c.points} Pkt.`}</span>
           ${challengeStatus(c)}
         </div>
         ${c.deadline ? html`<div class="small muted" style="margin-top:6px">⏰ bis ${fmtDate(c.deadline)}</div>` : ''}
@@ -1369,10 +1384,123 @@ function bindPhotoDelete(root, reload) {
   }));
 }
 
+// ---------- Abstimmung: Smallgroups bewerten gegenseitig ihre Videos ----------
+const fmtAvg = (v) => (v === null || v === undefined ? '–' : v.toLocaleString('de-CH', { minimumFractionDigits: 1, maximumFractionDigits: 1 }));
+const placeText = (place) => (place && place <= 3 ? medal(place - 1) : place ? `${place}.` : '–');
+const voteThumb = (v, i) => html`<button type="button" class="vote-thumb" data-vote-open="${i}" aria-label="Video von ${v.groupName} abspielen">
+  <img src="${posterOf({ ...v, video: true })}" alt="" loading="lazy"><span class="play">▶</span></button>`;
+// Noten 1–10 (für die Karte und die Grossansicht)
+const rateHtml = (v) => (v.mine ? html`<div class="small muted">Das ist euer Video – die anderen bewerten es.</div>` : html`
+  <div class="rate10" role="group" aria-label="Video von ${v.groupName} bewerten">${Array.from({ length: 10 }, (_, k) => k + 1).map((n) => html`
+    <button type="button" class="${v.myScore === n ? 'on' : ''}" data-rate="${n}" aria-pressed="${v.myScore === n ? 'true' : 'false'}">${n}</button>`)}</div>
+  <div class="small muted">${v.myScore ? `Eure Note: ${v.myScore}${v.myBy ? ` (von ${v.myBy})` : ''} – ihr könnt sie noch ändern.` : '1 = naja, 10 = mega!'}</div>`);
+const resultRow = (v, i, { closed }) => html`
+  <div class="vote-row ${v.mine ? 'me' : ''}">
+    <div class="lb-rank">${placeText(v.place)}</div>${voteThumb(v, i)}
+    <div class="grow"><b>${v.groupName}</b><div class="small muted">Ø ${fmtAvg(v.avg)} · ${plural(v.votes, 'Bewertung', 'Bewertungen')}</div></div>
+    <div class="vote-prize ${closed ? '' : 'muted'}">+${v.prize}</div>
+  </div>`;
+function votingHtml(vt) {
+  const { videos } = vt;
+  if (isAdmin()) {
+    return html`<div class="section card stack">
+      <div class="row between"><h3 style="margin:0">${vt.closedAt ? '🏆 Resultat' : '⭐ Zwischenstand'}</h3>
+        <span class="badge">${plural(videos.length, 'Video', 'Videos')}</span></div>
+      ${vt.closedAt ? html`<p class="small muted" style="margin:0">Abstimmung beendet, die Punkte sind vergeben.</p>`
+        : html`<p class="small muted" style="margin:0">Den Zwischenstand siehst nur du. Tippe auf ein Video zum Anschauen (dort kannst du es auch löschen).</p>`}
+      ${videos.length ? html`<div>${videos.map((v, i) => resultRow(v, i, { closed: vt.closedAt }))}</div>` : html`<div class="muted">Noch keine Videos.</div>`}
+      ${!vt.closedAt && videos.length && vt.missing.length ? html`<details class="small"><summary>⏳ ${plural(vt.missing.length, 'Smallgroup hat', 'Smallgroups haben')} noch nicht alle Videos bewertet</summary>
+        <p class="muted" style="margin:8px 0 0">${vt.missing.map((m) => `${m.name} (${m.open} offen)`).join(', ')}</p></details>` : ''}
+      ${vt.closedAt ? html`<button class="btn sm" data-vote-reopen>↩️ Abstimmung wieder öffnen</button>`
+        : videos.length ? html`<button class="btn primary block big" data-vote-close>🏆 Abstimmung beenden & Punkte vergeben</button>` : ''}
+    </div>`;
+  }
+  if (vt.closedAt) {
+    return html`<div class="section card stack"><h3 style="margin:0">🏆 Resultat</h3>
+      ${videos.length ? html`<div>${videos.map((v, i) => resultRow(v, i, { closed: true }))}</div>` : html`<div class="muted">Es gab keine Videos.</div>`}</div>`;
+  }
+  const others = videos.filter((v) => !v.mine);
+  return html`<div class="section" id="videos">
+    <div class="row between"><h2 style="margin:0">⭐ Videos bewerten</h2><span class="badge" data-vote-count></span></div>
+    <p class="small muted" style="margin:6px 0 12px">Eine Note pro Smallgroup und Video. Sprecht euch ab – ihr könnt sie ändern, bis die Abstimmung fertig ist.</p>
+    ${!S.me.group && others.length ? html`<div class="card muted" style="margin-bottom:10px">Tritt zuerst einer Smallgroup bei (Home), dann kannst du bewerten.</div>` : ''}
+    ${others.length ? html`<div class="stack">${videos.map((v, i) => (v.mine ? '' : html`
+      <div class="card vote-card">${voteThumb(v, i)}
+        <div class="grow"><b>${v.groupName}</b>${S.me.group ? html`<div class="vote-rate" data-vote-card="${i}">${rateHtml(v)}</div>` : ''}</div>
+      </div>`))}</div>` : html`<div class="card empty"><div class="big">🎬</div>Noch keine Videos von anderen Smallgroups.<br>Sobald eines da ist, erscheint es hier.</div>`}
+  </div>`;
+}
+// Knöpfe verbinden; gibt onVote zurück (Note von jemand anderem aus der eigenen Smallgroup)
+function bindVoting(main, c, vt, reload) {
+  const { videos } = vt;
+  const canRate = !isAdmin() && !vt.closedAt && !!S.me.group;
+  const draw = (v) => {
+    const box = $(`[data-vote-card="${videos.indexOf(v)}"]`, main);
+    if (box) set(box, rateHtml(v));
+    const others = videos.filter((x) => !x.mine);
+    const count = $('[data-vote-count]', main);
+    if (count) {
+      const done = others.filter((x) => x.myScore).length;
+      count.textContent = `${done} von ${others.length} bewertet${others.length && done === others.length ? ' ✔' : ''}`;
+    }
+  };
+  let redrawBox = null; // Grossansicht nachführen, falls sie gerade offen ist
+  const rate = async (v, score) => {
+    const before = [v.myScore, v.myBy];
+    [v.myScore, v.myBy] = [score, S.me.user.name]; // sofort anzeigen
+    draw(v); redrawBox?.();
+    try { await api('PUT', `/api/submissions/${v.id}/vote`, { score }); } catch (e) {
+      [v.myScore, v.myBy] = before;
+      draw(v); redrawBox?.();
+      fail(e);
+    }
+  };
+  videos.forEach((v, i) => {
+    const box = $(`[data-vote-card="${i}"]`, main);
+    if (box) box.onclick = (e) => { const b = e.target.closest('[data-rate]'); if (b) rate(v, Number(b.dataset.rate)); };
+  });
+  draw(videos[0]);
+  // Grossansicht: Video schauen, direkt darunter bewerten, weiter zum nächsten
+  const items = videos.map((v) => ({ full: v.url, poster: posterOf({ ...v, video: true }), video: true, cap: v.groupName, id: v.photoId, kind: 'photo', v }));
+  $$('[data-vote-open]', main).forEach((b) => (b.onclick = () => {
+    redrawBox = null;
+    openLightbox([...items], Number(b.dataset.voteOpen), canRate ? {
+      footer: (it) => rateHtml(it.v),
+      onFooter: (e, it, redraw) => {
+        redrawBox = redraw;
+        const r = e.target.closest('[data-rate]');
+        if (r) rate(it.v, Number(r.dataset.rate));
+      },
+    } : {});
+  }));
+  const close = $('[data-vote-close]', main);
+  if (close) close.onclick = () => {
+    const top = videos.filter((v) => v.place && v.place <= 3).map((v) => `${medal(v.place - 1)} ${v.groupName}: +${v.prize}`).join('\n');
+    if (!confirm(`Abstimmung beenden und Punkte vergeben?\n\n${top || 'Noch keine Bewertungen.'}\nAlle anderen Videos: +${vt.rest}`)) return;
+    busy(close, async () => { await api('POST', `/api/admin/challenges/${c.id}/vote/close`); toast('Punkte vergeben 🎉', 'ok'); await reload(); });
+  };
+  const reopen = $('[data-vote-reopen]', main);
+  if (reopen) reopen.onclick = () => {
+    if (!confirm('Abstimmung wieder öffnen? Die vergebenen Punkte werden zurückgenommen, die Noten bleiben.')) return;
+    busy(reopen, async () => { await api('POST', `/api/admin/challenges/${c.id}/vote/open`); toast('Abstimmung läuft wieder', 'ok'); await reload(); });
+  };
+  return (p) => {
+    const v = videos.find((x) => x.id === p.id);
+    if (!v || p.userId === S.me?.user.id) return;
+    [v.myScore, v.myBy] = [p.score, p.by];
+    draw(v); redrawBox?.();
+  };
+}
+
 async function viewChallenge(main, { id }) {
   let dirty = new Set(); // Antwortfelder, die geändert, aber noch nicht gespeichert sind
+  let uploading = false; // während eines Uploads nicht neu zeichnen (sonst verschwindet die Fortschrittsanzeige)
+  let onVote = null;
+  let isVote = false;
+  let stale = false; // Neues kam, während jemand in der Grossansicht bewertet → erst danach neu zeichnen
   async function load() {
-    const { challenge: c, mine, all: subs } = await api('GET', `/api/challenges/${id}`);
+    const { challenge: c, mine, all: subs, voting: vt } = await api('GET', `/api/challenges/${id}`);
+    isVote = !!vt;
     const closed = c.deadline && now() > c.deadline;
     const rated = mine && mine.points !== null;
     const hasGroup = !!S.me.group;
@@ -1380,13 +1508,14 @@ async function viewChallenge(main, { id }) {
     const ans = mine?.answers || [];
     const submitted = mine && (mine.photos.length || ans.some(Boolean));
     const canAnswer = hasGroup && !rated && !closed;
+    const canUpload = hasGroup && !rated && !closed && !(vt && (vt.closedAt || mine?.photos.length));
     dirty = new Set();
     set(main, html`
       <a href="#/challenges" class="small">← Alle Challenges</a>
       <div style="height:12px"></div>
       ${c.image ? html`<img class="ch-cover" src="${c.image}" data-full="${c.image}" alt="">` : ''}
-      <div class="row" style="gap:6px;margin-bottom:10px">${isTask(c) ? html`<span class="badge">⚡ Task</span><span class="badge accent">+${c.points} Bonuspunkte</span>`
-        : html`<span class="badge accent">${c.points} Punkte</span>`}
+      <div class="row" style="gap:6px;margin-bottom:10px">${isTask(c) ? html`<span class="badge">⚡ Task</span><span class="badge accent">${vt ? 'bis ' : ''}+${c.points} Bonuspunkte</span>`
+        : html`<span class="badge accent">${vt ? 'bis ' : ''}${c.points} Punkte</span>`}
         ${c.deadline ? html`<span class="badge ${closed ? 'danger' : ''}">⏰ ${closed ? 'vorbei' : 'bis'} ${fmtDate(c.deadline)}</span>` : ''}
         ${!c.published ? html`<span class="badge">Entwurf (nur Admin sieht das)</span>` : ''}
         ${!c.published && c.publishAt ? html`<span class="badge accent">⏰ geht live ${fmtDate(c.publishAt)}</span>` : ''}</div>
@@ -1405,9 +1534,9 @@ async function viewChallenge(main, { id }) {
           ${qs.map((q, i) => html`<div class="qa"><div class="qa-q"><b>${i + 1}.</b> <span>${q.q}</span></div>
             ${q.a ? html`<div class="qa-sol">💡 Lösung: ${q.a}</div>` : html`<div class="small muted">Keine Lösung hinterlegt</div>`}</div>`)}
           <p class="small muted" style="margin:0">Die Lösungen sehen die Smallgroups erst nach der Deadline.</p></div>` : ''}
-        <div class="section"><h3>Einreichungen (${subs.length})</h3>
+        ${vt ? votingHtml(vt) : html`<div class="section"><h3>Einreichungen (${subs.length})</h3>
           ${subs.length ? subs.map((s) => submissionCard(s)) : html`<div class="card empty">Noch keine Einreichungen.</div>`}
-        </div>`
+        </div>`}`
       : html`
         ${qs.length ? html`
         <div class="section card stack" data-answers>
@@ -1426,11 +1555,16 @@ async function viewChallenge(main, { id }) {
             <div class="small muted center" data-ans-status>Alle aus deiner Smallgroup sehen und ändern dieselben Antworten – bis zur Bewertung${c.deadline ? ' bzw. Deadline' : ''}.</div>` : ''}
         </div>` : ''}
         <div class="section card stack">
-          <div class="row between"><h3 style="margin:0">${qs.length ? '📷 Foto/Video (optional)' : 'Eure Einreichung'}</h3>
-            ${qs.length ? '' : rated ? html`<span class="badge ok">✔ ${signed(mine.points)} Punkte</span>` : submitted ? html`<span class="badge warn">wird bewertet</span>` : ''}</div>
+          <div class="row between"><h3 style="margin:0">${qs.length ? '📷 Foto/Video (optional)' : vt ? '🎬 Euer Video' : 'Eure Einreichung'}</h3>
+            ${qs.length ? '' : rated ? html`<span class="badge ok">✔ ${signed(mine.points)} Punkte</span>` : vt && mine?.photos.length ? html`<span class="badge ok">✔ ist drin</span>` : submitted ? html`<span class="badge warn">wird bewertet</span>` : ''}</div>
           ${!hasGroup ? html`<p class="muted">Tritt zuerst einer Smallgroup bei (Home).</p>` : ''}
           ${photoGrid(mine?.photos, { canDelete: !rated })}
-          ${hasGroup && !rated && !closed ? html`
+          ${vt && canUpload ? html`
+            <label class="btn primary block big upload-btn">🎬 Video hochladen<input type="file" accept="video/*" data-upload></label>
+            <div class="small muted center" data-upstatus>Ein Video pro Smallgroup. Alle Smallgroups können es hier anschauen und bewerten.</div>`
+          : vt && mine?.photos.length && !rated ? html`<p class="small muted" style="margin:0">Alle Smallgroups sehen euer Video. Anderes Video? Löscht dieses mit dem ✕ und ladet das neue hoch – die Noten beginnen dann wieder bei null.</p>`
+          : vt && vt.closedAt && !rated ? html`<p class="muted small" style="margin:0">Die Abstimmung ist beendet.</p>`
+          : !vt && canUpload ? html`
             <label class="btn primary block big upload-btn">📷 Foto/Video hochladen<input type="file" accept="image/*,video/*" multiple data-upload></label>
             <div class="small muted center" data-upstatus>Alle aus deiner Smallgroup sehen eure Bilder. Bis zur Bewertung könnt ihr Bilder löschen.</div>
             ${submitted ? html`
@@ -1438,8 +1572,10 @@ async function viewChallenge(main, { id }) {
               <button class="btn sm" data-save-comment>Kommentar speichern</button>` : ''}`
           : rated ? html`<p class="muted small" style="margin:0">Bewertet – danke fürs Mitmachen! 🙌</p>`
           : closed ? html`<p class="muted small" style="margin:0">Die Deadline ist vorbei.${qs.some((q) => q.a) ? ' Die Lösungen stehen oben.' : ''}</p>` : ''}
-        </div>`}`);
+        </div>
+        ${vt ? votingHtml(vt) : ''}`}`);
 
+    onVote = vt ? bindVoting(main, c, vt, load) : null;
     bindSubmissionCards(main, load);
     const up = $('[data-upload]', main);
     if (up) up.onchange = async () => {
@@ -1448,16 +1584,19 @@ async function viewChallenge(main, { id }) {
       const status = $('[data-upstatus]', main);
       const label = up.closest('label');
       label.style.opacity = '.5';
+      uploading = true;
       try {
         status.textContent = `Bereite ${plural(files.length, 'Datei', 'Dateien')} vor…`;
         const fd = new FormData();
         await addMedia(fd, files, status);
         const prog = progressText(files);
         await api('POST', `/api/challenges/${id}/photos`, fd, { onProgress: (p) => { status.textContent = prog(p); } });
+        uploading = false;
         status.textContent = '';
         toast('Hochgeladen 🎉', 'ok');
         await load();
       } catch (e) { fail(e); status.textContent = ''; }
+      uploading = false;
       label.style.opacity = '';
     };
     const ansStatus = $('[data-ans-status]', main);
@@ -1527,7 +1666,14 @@ async function viewChallenge(main, { id }) {
   await load();
   return {
     // Nicht neu laden, solange jemand gerade Antworten tippt (sonst wäre der Text weg)
-    onRefresh: (t) => ['challenges', 'points', 'answers'].includes(t) && !dirty.size && !$('.modal-bg') && load().catch(() => {}),
+    // (und bei einer Abstimmung auch, wenn neue Videos bzw. für den Admin neue Noten kommen)
+    onRefresh: (t) => {
+      if (!['challenges', 'points', 'answers', ...(isVote ? ['submissions', 'votes'] : [])].includes(t)) return false;
+      if (isVote && $('.lightbox')) return (stale = true);
+      return !dirty.size && !uploading && !$('.modal-bg') && load().catch(() => {});
+    },
+    onLightboxClosed: () => { if (stale) { stale = false; load().catch(() => {}); } },
+    onVote: (p) => { if (p.challengeId === Number(id)) onVote?.(p); },
   };
 }
 
@@ -1665,13 +1811,13 @@ function mailTest() {
 async function viewChallengeEdit(main, params) {
   const editing = !!params.id;
   const copyId = !editing && params.query?.get('copy');
-  let c = { title: '', description: '', points: 50, published: 1, kind: params.query?.get('kind') === 'task' ? 'task' : 'challenge', groupPhoto: 0, questions: [] };
+  let c = { title: '', description: '', points: 50, published: 1, kind: params.query?.get('kind') === 'task' ? 'task' : 'challenge', groupPhoto: 0, vote: 0, questions: [] };
   if (editing) c = (await api('GET', `/api/challenges/${params.id}`)).challenge;
   else if (copyId) {
     // Vorlage: Texte und Punkte übernehmen, neues Titelbild, Deadline leer (z.B. Rätsel für den nächsten Tag)
     const src = (await api('GET', `/api/challenges/${copyId}`)).challenge;
     c = { title: src.title, description: src.description, points: src.points, published: src.published, kind: src.kind, groupPhoto: src.groupPhoto,
-      questions: src.questions };
+      questions: src.questions, vote: src.vote };
   }
   const qRow = (q = { q: '', a: '' }) => html`
     <div class="q-row" data-qrow>
@@ -1699,7 +1845,7 @@ async function viewChallengeEdit(main, params) {
       <label class="field"><span>Titel</span><input class="input" name="title" required maxlength="80" value="${c.title}" placeholder="z.B. Smallgroup-Selfie mit einem Leiter"></label>
       <label class="field"><span>Beschreibung / Infos</span><textarea class="input" name="description" maxlength="4000" placeholder="Was ist zu tun? Regeln, Tipps, Bibelvers …">${c.description}</textarea></label>
       <div class="two-col">
-        <label class="field"><span>Punkte (max.)</span><input class="input" name="points" type="number" min="0" inputmode="numeric" value="${c.points}"></label>
+        <label class="field"><span>Punkte (max.)</span><input class="input" name="points" type="number" min="0" inputmode="numeric" value="${c.points}" ${c.vote ? 'readonly' : ''}></label>
         <label class="field"><span>Deadline (optional)</span><input class="input" name="deadline" type="datetime-local" value="${toLocalInput(c.deadline)}"></label>
       </div>
       <div class="field"><span>Titelbild</span>
@@ -1717,6 +1863,8 @@ async function viewChallengeEdit(main, params) {
         <button type="button" class="btn sm" data-qadd style="margin-top:8px">+ Antwortfeld</button>
       </div>
       <label class="check" style="margin-bottom:10px"><input type="checkbox" name="groupPhoto" ${c.groupPhoto ? 'checked' : ''}> <span>🖼️ Hochgeladenes Foto wird das Profilbild der Smallgroup (Start-Challenge)</span></label>
+      <label class="check" style="margin-bottom:10px"><input type="checkbox" name="vote" ${c.vote ? 'checked' : ''}> <span>⭐ Smallgroups bewerten gegenseitig ihre Videos (1–10)
+        <span class="small muted" style="display:block;font-weight:400">Ein Video pro Smallgroup. Punkte nach Durchschnitt: 1. Platz 30, 2. Platz 20, 3. Platz 15, alle anderen 5. Du beendest die Abstimmung auf der Seite des Tasks.</span></span></label>
       <label class="check" style="margin-bottom:10px"><input type="checkbox" name="published" ${c.published ? 'checked' : ''}> <span>Für alle sichtbar (sonst Entwurf)</span></label>
       <label class="field ${c.published ? 'hidden' : ''}" data-schedule><span>⏰ Automatisch freischalten am (optional)</span>
         <input class="input" type="datetime-local" name="publishAt" value="${toLocalInput(c.publishAt)}">
@@ -1746,6 +1894,9 @@ async function viewChallengeEdit(main, params) {
     $$('[data-qq]', qlist).at(-1).focus();
   };
   renumber();
+  const voteBox = $('[name=vote]', main);
+  const pointsInput = $('[name=points]', main);
+  voteBox.addEventListener('change', () => { pointsInput.readOnly = voteBox.checked; if (voteBox.checked) pointsInput.value = 30; });
   const pubBox = $('[name=published]', main);
   pubBox.addEventListener('change', () => $('[data-schedule]', main).classList.toggle('hidden', pubBox.checked));
 
@@ -1802,6 +1953,7 @@ async function viewChallengeEdit(main, params) {
       fd.append('published', el.namedItem('published').checked ? '1' : '0');
       fd.append('kind', kind);
       fd.append('groupPhoto', el.namedItem('groupPhoto').checked ? '1' : '0');
+      fd.append('vote', voteBox.checked ? '1' : '0');
       fd.append('questions', JSON.stringify($$('[data-qrow]', qlist)
         .map((r) => ({ q: $('[data-qq]', r).value.trim(), a: $('[data-qa]', r).value.trim() })).filter((q) => q.q)));
       const pa = el.namedItem('publishAt').value;

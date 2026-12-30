@@ -171,6 +171,61 @@ function submissionsFor(where, ...params) {
   return subs;
 }
 
+// ---------- Tasks mit Abstimmung: jede Smallgroup gibt jedem fremden Video 1–10 ----------
+// Punkte nach Durchschnitt; bei gleichem Durchschnitt zählt, wer mehr Bewertungen hat, sonst geteilter Platz
+export const VOTE_PRIZES = [30, 20, 15];
+export const VOTE_REST = 5;
+const HAS_VIDEO = (s) => `EXISTS (SELECT 1 FROM photos pv WHERE pv.submission_id = ${s}.id AND ${isVideo('pv.file')})`;
+function voteRanking(challengeId) {
+  const rows = all(`SELECT s.id, s.group_id AS groupId, g.name AS groupName, s.points,
+      COUNT(v.group_id) AS votes, AVG(v.score) AS avg
+    FROM submissions s JOIN groups g ON g.id = s.group_id LEFT JOIN votes v ON v.submission_id = s.id
+    WHERE s.challenge_id = ? AND ${HAS_VIDEO('s')} GROUP BY s.id`, challengeId);
+  rows.sort((a, b) => (b.avg ?? 0) - (a.avg ?? 0) || b.votes - a.votes || a.id - b.id);
+  rows.forEach((x, i) => {
+    const prev = rows[i - 1];
+    // Ohne Bewertung kein Platz (gibt die Punkte für «alle anderen»)
+    x.place = !x.votes ? null : prev && prev.avg === x.avg && prev.votes === x.votes ? prev.place : i + 1;
+    x.prize = x.place && x.place <= VOTE_PRIZES.length ? VOTE_PRIZES[x.place - 1] : VOTE_REST;
+  });
+  return rows;
+}
+// Alles für die Task-Seite: Videos aller Smallgroups, eigene Noten, Resultat (Admin immer, alle anderen erst am Schluss)
+function voteState(c, user) {
+  const admin = user.role === 'admin';
+  const gid = user.group_id ?? -1;
+  const showResult = admin || !!c.voteClosedAt;
+  const media = new Map();
+  for (const p of all(`SELECT ${PHOTO_COLS}, p.submission_id AS sid FROM photos p JOIN submissions s ON s.id = p.submission_id
+      LEFT JOIN users u ON u.id = p.user_id WHERE s.challenge_id = ? AND ${isVideo('p.file')} ORDER BY p.id`, c.id)) {
+    if (!media.has(p.sid)) media.set(p.sid, p);
+  }
+  const my = new Map(all(`SELECT v.submission_id AS sid, v.score, u.display_name AS by FROM votes v JOIN submissions s ON s.id = v.submission_id
+    LEFT JOIN users u ON u.id = v.user_id WHERE s.challenge_id = ? AND v.group_id = ?`, c.id, gid).map((v) => [v.sid, v]));
+  const ranking = voteRanking(c.id);
+  const videos = ranking.map((x) => {
+    const p = media.get(x.id);
+    return {
+      id: x.id, groupId: x.groupId, groupName: x.groupName, mine: x.groupId === gid,
+      photoId: p.id, url: p.url, thumb: p.thumb, myScore: my.get(x.id)?.score ?? null, myBy: my.get(x.id)?.by ?? null,
+      ...(showResult ? { avg: x.avg, votes: x.votes, place: x.place, prize: c.voteClosedAt ? x.points ?? 0 : x.prize } : {}),
+    };
+  });
+  // Während der Abstimmung: jede Smallgroup beginnt bei einem anderen Video, damit alle etwa gleich viele Bewertungen bekommen
+  if (!showResult) {
+    const key = (v) => (v.id * 7919 + gid * 104729) % 1009;
+    videos.sort((a, b) => key(a) - key(b) || a.id - b.id);
+  }
+  const out = { closedAt: c.voteClosedAt, prizes: VOTE_PRIZES, rest: VOTE_REST, videos };
+  if (admin) {
+    // Wer hat noch nicht alle Videos bewertet?
+    out.missing = all(`SELECT g.name, (SELECT COUNT(*) FROM submissions s WHERE s.challenge_id = ? AND s.group_id <> g.id AND ${HAS_VIDEO('s')}
+        AND NOT EXISTS (SELECT 1 FROM votes v WHERE v.submission_id = s.id AND v.group_id = g.id)) AS open
+      FROM groups g WHERE EXISTS (SELECT 1 FROM users u WHERE u.group_id = g.id) ORDER BY g.name COLLATE NOCASE`, c.id).filter((g) => g.open);
+  }
+  return out;
+}
+
 function parseDeadline(v) {
   if (!v) return null;
   const t = new Date(v).getTime();
@@ -381,22 +436,26 @@ export function apiRouter({ io, game }) {
     const admin = req.user.role === 'admin';
     res.json(all(`SELECT c.id, c.title, c.description, c.points, c.deadline, c.published, c.kind, c.group_photo AS groupPhoto,
         ${admin ? 'c.publish_at AS publishAt,' : ''} json_array_length(c.questions) AS questionCount,
+        c.vote, c.vote_closed_at AS voteClosedAt,
+        CASE WHEN c.vote = 1 AND c.vote_closed_at IS NULL THEN (SELECT COUNT(*) FROM submissions sv
+          WHERE sv.challenge_id = c.id AND sv.group_id <> ? AND ${HAS_VIDEO('sv')}
+          AND NOT EXISTS (SELECT 1 FROM votes v WHERE v.submission_id = sv.id AND v.group_id = ?)) ELSE 0 END AS toRate,
         CASE WHEN s.answers IS NOT NULL AND s.answers <> '[]' THEN 1 ELSE 0 END AS myAnswers,
         CASE WHEN c.image IS NULL THEN NULL ELSE '/uploads/' || c.image END AS image,
         CASE WHEN c.image IS NULL THEN NULL ELSE '/uploads/' || COALESCE(c.thumb, c.image) END AS thumb,
         s.points AS myPoints,
         (SELECT COUNT(*) FROM photos p WHERE p.submission_id = s.id) AS myPhotos,
-        (SELECT COUNT(*) FROM submissions s2 WHERE s2.challenge_id = c.id AND s2.points IS NULL AND ${SUBMITTED('s2')}) AS pending,
+        CASE WHEN c.vote = 1 THEN 0 ELSE (SELECT COUNT(*) FROM submissions s2 WHERE s2.challenge_id = c.id AND s2.points IS NULL AND ${SUBMITTED('s2')}) END AS pending,
         (SELECT COUNT(*) FROM submissions s3 WHERE s3.challenge_id = c.id AND ${SUBMITTED('s3')}) AS submitted
       FROM challenges c LEFT JOIN submissions s ON s.challenge_id = c.id AND s.group_id = ?
       ${admin ? '' : 'WHERE c.published = 1'}
-      ORDER BY c.created_at DESC`, req.user.group_id ?? -1));
+      ORDER BY c.created_at DESC`, req.user.group_id ?? -1, req.user.group_id ?? -1, req.user.group_id ?? -1));
   });
 
   r.get('/challenges/:id', requireUser, (req, res) => {
     const admin = req.user.role === 'admin';
     const c = one(`SELECT id, title, description, points, deadline, published, kind, group_photo AS groupPhoto, questions,
-        publish_at AS publishAt, publish_announce AS publishAnnounce, publish_push AS publishPush,
+        publish_at AS publishAt, publish_announce AS publishAnnounce, publish_push AS publishPush, vote, vote_closed_at AS voteClosedAt,
         CASE WHEN image IS NULL THEN NULL ELSE '/uploads/' || image END AS image
       FROM challenges WHERE id = ? ${admin ? '' : 'AND published = 1'}`, int(req.params.id));
     if (!c) throw new HttpError(404, 'Challenge nicht gefunden');
@@ -411,7 +470,7 @@ export function apiRouter({ io, game }) {
       mine.photos = photosOf(mine.id);
       mine.answers = parseAnswers(mine.answers);
     }
-    res.json({ challenge: c, mine, all: admin ? submissionsFor('s.challenge_id = ?', c.id) : undefined });
+    res.json({ challenge: c, mine, all: admin ? submissionsFor('s.challenge_id = ?', c.id) : undefined, voting: c.vote ? voteState(c, req.user) : undefined });
   });
 
   r.post('/challenges/:id/photos', requireUser, upload.fields([{ name: 'photos', maxCount: 10 }, { name: 'thumbs', maxCount: 10 }]), (req, res) => {
@@ -420,10 +479,17 @@ export function apiRouter({ io, game }) {
     let newGroupImage = false;
     try {
       if (!req.user.group_id) throw bad('Du bist in keiner Smallgroup');
-      const c = one('SELECT id, deadline, group_photo FROM challenges WHERE id = ? AND published = 1', int(req.params.id));
+      const c = one('SELECT id, deadline, group_photo, vote, vote_closed_at FROM challenges WHERE id = ? AND published = 1', int(req.params.id));
       if (!c) throw new HttpError(404, 'Challenge nicht gefunden');
       if (c.deadline && now() > c.deadline) throw bad('Die Deadline für diese Challenge ist vorbei');
       if (!photos.length) throw bad('Bitte mindestens ein Bild auswählen');
+      if (c.vote) {
+        if (c.vote_closed_at) throw bad('Die Abstimmung ist schon beendet');
+        if (photos.some((f) => !isVideoName(f.filename))) throw bad('Bitte ein Video hochladen (kein Foto)');
+        if (photos.length > 1 || one(`SELECT 1 FROM submissions s WHERE s.challenge_id = ? AND s.group_id = ? AND ${HAS_VIDEO('s')}`, c.id, req.user.group_id)) {
+          throw bad('Pro Smallgroup zählt ein Video – löscht zuerst euer altes');
+        }
+      }
       tx(() => {
         run(`INSERT INTO submissions (challenge_id, group_id, updated_at) VALUES (?, ?, ?)
              ON CONFLICT(challenge_id, group_id) DO UPDATE SET updated_at = excluded.updated_at`, c.id, req.user.group_id, now());
@@ -495,19 +561,42 @@ export function apiRouter({ io, game }) {
   });
 
   r.delete('/photos/:id', requireUser, (req, res) => {
-    const p = one(`SELECT p.id, p.file, p.thumb, s.group_id, s.points FROM photos p JOIN submissions s ON s.id = p.submission_id WHERE p.id = ?`, int(req.params.id));
+    const p = one(`SELECT p.id, p.file, p.thumb, p.submission_id, s.group_id, s.points FROM photos p JOIN submissions s ON s.id = p.submission_id WHERE p.id = ?`, int(req.params.id));
     if (!p) throw new HttpError(404, 'Bild nicht gefunden');
     if (req.user.role !== 'admin') {
       if (p.group_id !== req.user.group_id) throw new HttpError(403, 'Nicht eure Einreichung');
       if (p.points !== null) throw bad('Schon bewertet – Bild kann nicht mehr gelöscht werden');
     }
     run('DELETE FROM photos WHERE id = ?', p.id);
+    // Die Noten galten diesem Video – ein neues beginnt wieder bei null
+    if (isVideoName(p.file)) run('DELETE FROM votes WHERE submission_id = ?', p.submission_id);
     removeFile(p.file);
     removeFile(p.thumb);
     refresh('submissions');
     // Unpassendes Foto gelöscht → auch das Profilbild der Smallgroup, das daraus entstanden ist
     if (clearGroupImage('image_src = ?', p.file)) { refresh('groups'); refresh('points'); }
     res.json({ ok: true });
+  });
+
+  // Abstimmung: eine Note (1–10) pro Smallgroup und Video, änderbar bis zum Schluss
+  let voteTimer = null;
+  r.put('/submissions/:id/vote', requireUser, (req, res) => {
+    const gid = req.user.group_id;
+    if (!gid) throw bad('Du bist in keiner Smallgroup');
+    const s = one(`SELECT s.id, s.group_id, s.challenge_id, c.vote_closed_at FROM submissions s JOIN challenges c ON c.id = s.challenge_id
+      WHERE s.id = ? AND c.vote = 1 AND c.published = 1 AND ${HAS_VIDEO('s')}`, int(req.params.id));
+    if (!s) throw new HttpError(404, 'Dieses Video gibt es nicht mehr');
+    if (s.vote_closed_at) throw bad('Die Abstimmung ist schon beendet');
+    if (s.group_id === gid) throw bad('Euer eigenes Video könnt ihr nicht bewerten');
+    const score = Number(req.body?.score);
+    if (!Number.isInteger(score) || score < 1 || score > 10) throw bad('Bitte 1 bis 10 Punkte geben');
+    run(`INSERT INTO votes (submission_id, group_id, score, user_id, updated_at) VALUES (?, ?, ?, ?, ?)
+         ON CONFLICT(submission_id, group_id) DO UPDATE SET score = excluded.score, user_id = excluded.user_id, updated_at = excluded.updated_at`,
+    s.id, gid, score, req.user.id, now());
+    // Nur die eigene Smallgroup und die Admins informieren (nicht alle 170 Handys bei jeder Note)
+    io.to(`group:${gid}`).emit('vote:saved', { challengeId: s.challenge_id, id: s.id, score, by: req.user.display_name, userId: req.user.id });
+    voteTimer ||= setTimeout(() => { voteTimer = null; io.to('admins').emit('refresh', 'votes'); }, 1000);
+    res.json({ ok: true, score });
   });
 
   // Galerie: selbst geteilte Fotos, neuste zuerst. Arten (kind):
@@ -645,10 +734,12 @@ export function apiRouter({ io, game }) {
   a.use(requireAdmin);
 
   // Challenges
+  const isOn = (v) => v === '1' || v === true;
   const challengeFields = (b) => ({
     title: text(b.title, { name: 'Titel', max: 80 }),
     description: String(b.description || '').trim().slice(0, 4000),
-    points: Math.max(0, Math.min(10000, int(b.points))),
+    points: isOn(b.vote) ? VOTE_PRIZES[0] : Math.max(0, Math.min(10000, int(b.points))),
+    vote: isOn(b.vote) ? 1 : 0,
     deadline: parseDeadline(b.deadline),
     published: b.published === '0' || b.published === false ? 0 : 1,
     kind: b.kind === 'task' ? 'task' : 'challenge',
@@ -702,9 +793,9 @@ export function apiRouter({ io, game }) {
       const img = req.files?.image?.[0]?.filename ?? null;
       const thumb = img ? req.files?.thumb?.[0]?.filename ?? null : null;
       id = run(`INSERT INTO challenges (title, description, points, deadline, published, kind, group_photo, questions,
-                      publish_at, publish_announce, publish_push, image, thumb, created_at)
-                      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`, f.title, f.description, f.points, f.deadline, f.published, f.kind,
-      f.groupPhoto, f.questions, f.publishAt, f.publishAnnounce, f.publishPush, img, thumb, now()).id;
+                      publish_at, publish_announce, publish_push, vote, image, thumb, created_at)
+                      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`, f.title, f.description, f.points, f.deadline, f.published, f.kind,
+      f.groupPhoto, f.questions, f.publishAt, f.publishAnnounce, f.publishPush, f.vote, img, thumb, now()).id;
       refresh('challenges');
     } catch (e) { cleanupUploads(req); throw e; }
     const ann = await announceChallenge(req, id, f);
@@ -724,9 +815,9 @@ export function apiRouter({ io, game }) {
         thumb = newImg ? req.files?.thumb?.[0]?.filename ?? null : null;
       }
       run(`UPDATE challenges SET title = ?, description = ?, points = ?, deadline = ?, published = ?, kind = ?, group_photo = ?,
-        questions = ?, publish_at = ?, publish_announce = ?, publish_push = ?, image = ?, thumb = ? WHERE id = ?`,
+        questions = ?, publish_at = ?, publish_announce = ?, publish_push = ?, vote = ?, image = ?, thumb = ? WHERE id = ?`,
       f.title, f.description, f.points, f.deadline, f.published, f.kind, f.groupPhoto, f.questions,
-      f.publishAt, f.publishAnnounce, f.publishPush, image, thumb, c.id);
+      f.publishAt, f.publishAnnounce, f.publishPush, f.vote, image, thumb, c.id);
       refresh('challenges');
       refresh('gallery');
       const ann = await announceChallenge(req, c.id, f);
@@ -878,31 +969,69 @@ export function apiRouter({ io, game }) {
 
   // Einreichungen bewerten
   a.get('/submissions', (req, res) => {
-    res.json(req.query.pending === '1' ? submissionsFor('s.points IS NULL') : submissionsFor('1 = 1'));
+    // Tasks mit Abstimmung bewerten die Smallgroups selbst → nicht in dieser Liste
+    res.json(submissionsFor(req.query.pending === '1' ? 'c.vote = 0 AND s.points IS NULL' : 'c.vote = 0'));
   });
+  // Punkte einer Einreichung setzen (null = zurücknehmen); s = { id, group_id, title, kind }
+  const setPoints = (s, pts, note = '') => {
+    const task = s.kind === 'task';
+    run('UPDATE submissions SET points = ? WHERE id = ?', pts, s.id);
+    run('DELETE FROM points WHERE ref = ?', `submission:${s.id}`);
+    if (pts) {
+      run(`INSERT INTO points (group_id, amount, reason, source, ref, created_at) VALUES (?, ?, ?, ?, ?, ?)`,
+        s.group_id, pts, `${task ? 'Task' : 'Challenge'}: ${s.title}${note}`, task ? 'bonus' : 'challenge', `submission:${s.id}`, now());
+    }
+  };
+  // Die Smallgroup bekommt Bescheid (in der App und per Push)
+  const notifyRated = (s, pts, note = '') => {
+    const title = `${s.title}${note}`;
+    io.to(`group:${s.group_id}`).emit('submission:rated', { title, points: pts, challengeId: s.challenge_id });
+    sendPush({ title: s.kind === 'task' ? '✅ Euer Task ist bewertet' : '✅ Eure Challenge ist bewertet', body: `${title}: ${pts > 0 ? `+${pts}` : pts} Punkte`,
+      url: `#/challenges/${s.challenge_id}`, tag: `rated-${s.id}` },
+    { groupId: s.group_id }).catch((e) => console.error('Push fehlgeschlagen:', e.message));
+  };
   a.post('/submissions/:id/points', (req, res) => {
-    const s = one(`SELECT s.id, s.group_id, s.points, s.challenge_id, c.title, c.kind FROM submissions s JOIN challenges c ON c.id = s.challenge_id WHERE s.id = ?`, int(req.params.id));
-    const task = s?.kind === 'task';
+    const s = one(`SELECT s.id, s.group_id, s.points, s.challenge_id, c.title, c.kind, c.vote FROM submissions s JOIN challenges c ON c.id = s.challenge_id WHERE s.id = ?`, int(req.params.id));
     if (!s) throw new HttpError(404, 'Einreichung nicht gefunden');
+    if (s.vote) throw bad('Diese Videos bewerten die Smallgroups selbst – beende dafür die Abstimmung');
     const raw = req.body?.points;
     const pts = raw === null || raw === '' || raw === undefined ? null : Math.max(-10000, Math.min(10000, int(raw)));
-    tx(() => {
-      run('UPDATE submissions SET points = ? WHERE id = ?', pts, s.id);
-      run('DELETE FROM points WHERE ref = ?', `submission:${s.id}`);
-      if (pts) {
-        run(`INSERT INTO points (group_id, amount, reason, source, ref, created_at) VALUES (?, ?, ?, ?, ?, ?)`,
-          s.group_id, pts, `${task ? 'Task' : 'Challenge'}: ${s.title}`, task ? 'bonus' : 'challenge', `submission:${s.id}`, now());
-      }
-    });
+    tx(() => setPoints(s, pts));
     refresh('points');
     refresh('submissions');
-    // Erste Bewertung → die Smallgroup bekommt Bescheid (in der App und per Push)
-    if (s.points === null && pts !== null) {
-      const msg = `${s.title}: ${pts > 0 ? `+${pts}` : pts} Punkte`;
-      io.to(`group:${s.group_id}`).emit('submission:rated', { title: s.title, points: pts, challengeId: s.challenge_id });
-      sendPush({ title: task ? '✅ Euer Task ist bewertet' : '✅ Eure Challenge ist bewertet', body: msg, url: `#/challenges/${s.challenge_id}`, tag: `rated-${s.id}` },
-        { groupId: s.group_id }).catch((e) => console.error('Push fehlgeschlagen:', e.message));
-    }
+    if (s.points === null && pts !== null) notifyRated(s, pts); // nur bei der ersten Bewertung melden
+    res.json({ ok: true });
+  });
+  // Abstimmung beenden: Rangliste nach Durchschnitt, Punkte vergeben, alle Smallgroups mit Video informieren
+  const voteChallenge = (id) => {
+    const c = one('SELECT id, title, kind, vote_closed_at FROM challenges WHERE id = ? AND vote = 1', int(id));
+    if (!c) throw new HttpError(404, 'Task mit Abstimmung nicht gefunden');
+    return c;
+  };
+  a.post('/challenges/:id/vote/close', (req, res) => {
+    const c = voteChallenge(req.params.id);
+    if (c.vote_closed_at) throw bad('Die Abstimmung ist schon beendet');
+    const ranking = voteRanking(c.id);
+    if (!ranking.some((x) => x.votes)) throw bad('Es hat noch keine Smallgroup ein Video bewertet');
+    const sub = (x) => ({ id: x.id, group_id: x.groupId, challenge_id: c.id, title: c.title, kind: c.kind });
+    const note = (x) => (x.place && x.place <= VOTE_PRIZES.length ? ` (${x.place}. Platz)` : '');
+    tx(() => {
+      run('UPDATE challenges SET vote_closed_at = ? WHERE id = ?', now(), c.id);
+      ranking.forEach((x) => setPoints(sub(x), x.prize, note(x)));
+    });
+    ranking.forEach((x) => notifyRated(sub(x), x.prize, note(x)));
+    ['points', 'submissions', 'challenges'].forEach(refresh);
+    res.json({ ok: true, ranking: ranking.map(({ groupName, avg, votes, place, prize }) => ({ groupName, avg, votes, place, prize })) });
+  });
+  // Doch noch nicht fertig: Punkte zurücknehmen und weiter abstimmen lassen (die Noten bleiben)
+  a.post('/challenges/:id/vote/open', (req, res) => {
+    const c = voteChallenge(req.params.id);
+    if (!c.vote_closed_at) throw bad('Die Abstimmung läuft schon');
+    tx(() => {
+      run('UPDATE challenges SET vote_closed_at = NULL WHERE id = ?', c.id);
+      all('SELECT id, group_id FROM submissions WHERE challenge_id = ?', c.id).forEach((s) => setPoints({ ...s, title: c.title, kind: c.kind }, null));
+    });
+    ['points', 'submissions', 'challenges'].forEach(refresh);
     res.json({ ok: true });
   });
 

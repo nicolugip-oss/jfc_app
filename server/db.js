@@ -173,6 +173,16 @@ addColumn('challenges', 'publish_at', 'INTEGER');                        // Entw
 addColumn('challenges', 'publish_announce', 'INTEGER NOT NULL DEFAULT 0'); // … dann auf der Startseite ankündigen
 addColumn('challenges', 'publish_push', 'INTEGER NOT NULL DEFAULT 0');     // … dann Push an alle
 addColumn('submissions', 'answers', "TEXT NOT NULL DEFAULT '[]'");       // Antworten der Smallgroup: JSON ["…", "…"]
+addColumn('challenges', 'vote', 'INTEGER NOT NULL DEFAULT 0');            // 1 = Smallgroups bewerten gegenseitig ihre Videos (1–10)
+addColumn('challenges', 'vote_closed_at', 'INTEGER');                     // Abstimmung beendet, Punkte vergeben
+db.exec(`CREATE TABLE IF NOT EXISTS votes (   -- Note einer Smallgroup für das Video einer anderen
+  submission_id INTEGER NOT NULL REFERENCES submissions(id) ON DELETE CASCADE,
+  group_id INTEGER NOT NULL REFERENCES groups(id) ON DELETE CASCADE,
+  score INTEGER NOT NULL,                      -- 1–10
+  user_id INTEGER REFERENCES users(id) ON DELETE SET NULL,
+  updated_at INTEGER NOT NULL,
+  PRIMARY KEY (submission_id, group_id)
+)`);
 db.exec("UPDATE users SET verified = 1 WHERE role = 'admin'");
 
 const num = (v) => (typeof v === 'bigint' ? Number(v) : v);

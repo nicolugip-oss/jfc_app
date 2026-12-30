@@ -62,9 +62,9 @@ export function seedPresetChallenges() {
   };
   const t = Date.now();
   tx(() => todo.forEach((c, i) => {
-    run(`INSERT INTO challenges (title, description, points, deadline, published, kind, group_photo, questions, image, thumb, created_at)
-         VALUES (?, ?, ?, NULL, 0, ?, ?, ?, ?, ?, ?)`,
-    c.title, c.description, c.points, c.kind === 'task' ? 'task' : 'challenge', c.groupPhoto ? 1 : 0, JSON.stringify(c.questions || []),
+    run(`INSERT INTO challenges (title, description, points, deadline, published, kind, group_photo, questions, vote, image, thumb, created_at)
+         VALUES (?, ?, ?, NULL, 0, ?, ?, ?, ?, ?, ?, ?)`,
+    c.title, c.description, c.points, c.kind === 'task' ? 'task' : 'challenge', c.groupPhoto ? 1 : 0, JSON.stringify(c.questions || []), c.vote ? 1 : 0,
     copy(`${c.slug}.jpg`), copy(`${c.slug}-thumb.jpg`), t - i);
   }));
   setSetting('presetSlugs', [...done, ...todo.map((c) => c.slug)]);
