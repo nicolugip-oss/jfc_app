@@ -8,7 +8,7 @@ export const ROLL_MS = 2500;      // Buchstabe "würfelt" sich aus
 export const COUNTDOWN_MS = 5000; // danach 5 … 4 … 3 … 2 … 1
 const GRACE_MS = 1500;            // letzte Tipper nach STOPP noch speichern
 export const DEFAULT_CATEGORIES = [
-  'Stadt', 'Land', 'Fluss', 'Biblische Person', 'Worship-Song', 'Essen', 'Tier', 'Promi',
+  'Ort in der Bibel', 'Land', 'Fluss', 'Biblische Person', 'Worship-Song', 'Essen', 'Tier', 'Promi',
 ];
 export const DEFAULT_LETTERS = 'ABCDEFGHIJKLMNOPRSTUVWZ';
 // Punkte pro Kategorie – bewusst klein, damit das Spiel neben den Challenges nicht alles entscheidet
