@@ -57,6 +57,7 @@ Für das echte Camp, mit allen Handys live verbunden und mit Mails, braucht es d
 
 1. Der Admin eröffnet ein Spiel. Er legt fest:
    - Kategorien, ein optionales Zeitlimit und die Buchstaben
+   - **wie viele Runden** gespielt werden (1–3, Standard wie beim letzten Spiel). Nach der letzten Runde lässt die App keine weitere starten, der Admin beendet das Spiel.
    - **wie viele Handys pro Smallgroup mitschreiben** (1–4 oder unbegrenzt, Standard 2)
    - ob alle eine **Push-Nachricht** „Stadt Land Youth startet“ bekommen
 2. Alle sehen auf der Startseite „Stadt Land Youth läuft!“, und beim Spiel-Tab erscheint ein roter Punkt. Eine Person tritt für die Smallgroup bei, dann ist die ganze Gruppe dabei, und diese Person schreibt mit.
@@ -64,7 +65,8 @@ Für das echte Camp, mit allen Handys live verbunden und mit Mails, braucht es d
 4. Der Admin startet die Runde. Auf allen Handys und auf dem Beamer **würfelt sich gleichzeitig ein Buchstabe aus**, dann zählt es **5 … 4 … 3 … 2 … 1** herunter.
 5. Die Gruppen füllen die Kategorien aus. Die Eingaben werden live zwischen den Handys derselben Gruppe synchronisiert.
 6. Sobald **eine Gruppe alles ausgefüllt hat und STOPP drückt, ist für alle Schluss**.
-7. Der Admin sieht alle Antworten mit einem **Punktevorschlag**: 20 = als einzige Gruppe, 10 = einzigartig, 5 = doppelt, 0 = leer oder falscher Buchstabe. Er kann jede Antwort per Tipp ändern und vergibt dann die Punkte.
+7. Der Admin sieht alle Antworten mit einem **Punktevorschlag** pro Kategorie: **5** = nur diese Smallgroup hat etwas Gültiges, **2** = das Wort hat sonst niemand, **1** = mindestens eine andere Smallgroup hat dasselbe Wort, 0 = leer oder falscher Buchstabe. Er kann jede Antwort per Tipp ändern und vergibt dann die Punkte. Die Punkte sind bewusst klein, damit das Spiel vor jeder Session neben den Challenges nicht alles entscheidet (bei 8 Kategorien höchstens 40 pro Runde, meist eher 10–20). Die Werte stehen in `server/game.js` (`SCORING`).
+8. Die Teilnehmenden sehen auf der **Startseite** eine Karte „Stadt Land Youth“ mit der Anzahl Runden, der laufenden Runde und den Punkten pro Kategorie.
 
 ## Go-Live-Checkliste (für ca. 170 Personen)
 

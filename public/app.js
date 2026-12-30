@@ -974,6 +974,41 @@ async function syncPush() {
   } catch {}
 }
 
+// Stadt Land Youth: Runden und Punkte – für Startseite, Spiel-Tab und Admin
+const roundsText = (n) => (n ? (n === 1 ? '1 Runde' : `${n} Runden`) : 'beliebig viele Runden');
+const SCORING_FALLBACK = { only: 5, unique: 2, dup: 1 };
+const allPlayed = (n) => (n === 1 ? 'Die Runde ist gespielt' : `Alle ${n} Runden sind gespielt`);
+const lastRoundDone = (s) => !!(s?.game?.rounds && s.round?.phase === 'scored' && s.round.no >= s.game.rounds);
+function gameRulesList(rules) {
+  const p = rules?.scoring || SCORING_FALLBACK;
+  return html`<ul class="rules">
+    <li><b>${p.only}</b><span>Nur ihr habt in der Kategorie etwas Gültiges</span></li>
+    <li><b>${p.unique}</b><span>Euer Wort hat sonst niemand</span></li>
+    <li><b>${p.dup}</b><span>Eine andere Smallgroup hat dasselbe Wort</span></li>
+    <li><b>0</b><span>Leer oder falscher Buchstabe</span></li>
+  </ul>`;
+}
+function gameInfoCard(s) {
+  const rules = s?.rules;
+  if (!rules) return '';
+  const g = s.game;
+  const r = s.round;
+  const n = g ? g.rounds : rules.rounds;
+  const of = n ? ` von ${n}` : '';
+  const status = !g ? `Vor jeder Session spielen alle Smallgroups gegeneinander: <b>${roundsText(n)}</b> pro Spiel.`
+    : !r ? `Das Spiel ist offen: <b>${roundsText(n)}</b>. Tretet jetzt bei!`
+      : lastRoundDone(s) ? `${allPlayed(n)} 🏁`
+        : r.phase === 'scored' ? `Runde ${r.no}${of} ist ausgewertet, gleich geht's weiter.`
+          : `<b>Runde ${r.no}${of} läuft!</b>`;
+  return html`<a class="card link section game-info" href="#/spiel">
+    <h3>🔤 Stadt Land Youth</h3>
+    <p class="small" style="margin:6px 0 10px">${raw(status)}</p>
+    <div class="small muted">Punkte pro Kategorie (${rules.categories} Kategorien):</div>
+    ${gameRulesList(rules)}
+    <p class="small muted" style="margin:0">Pro Runde gibt es also bis ${rules.categories * (rules.scoring?.only || 5)} Punkte. Sie zählen in der Rangliste unter «Spiel».</p>
+  </a>`;
+}
+
 async function viewHome(main) {
   async function load() {
     const [me, lb, challenges, news, pushCard] = await Promise.all([refreshMe(), api('GET', '/api/leaderboard'), api('GET', '/api/challenges'),
@@ -1026,11 +1061,14 @@ async function viewHome(main) {
             ${open.length ? open.slice(0, 3).map(challengeItem) : html`<div class="card empty">Alles erledigt – stark! 💪</div>`}
           </div>
           ${openTasks.length ? html`<a class="card link section tasks-link" href="#/challenges">⚡ <span class="grow"><b>${plural(openTasks.length, 'Task', 'Tasks')} für Bonuspunkte</b><br><span class="small muted">Das ganze Camp lang – z.B. «${openTasks[0].title}»</span></span> →</a>` : ''}
-        </div>` : ''}
+        </div>
+        <div data-gameinfo></div>` : ''}
 
       <button class="btn ghost block section" data-logout>Ausloggen</button>`);
     $('[data-logout]', main)?.addEventListener('click', logout);
     bindPushPrompt(main, () => load().catch(() => {}));
+    infoKey = null;
+    renderGameInfo();
 
     $('[data-share]', main)?.addEventListener('click', () => shareCode(g));
     $('[data-mypic]', main)?.addEventListener('click', () => openLightbox([{ full: g.imageFull || g.image, cap: g.name }], 0));
@@ -1051,10 +1089,20 @@ async function viewHome(main) {
       };
     }
   }
+  // Spiel-Info nur neu zeichnen, wenn sich Runde/Phase ändert (nicht bei jedem Tipp-Fortschritt)
+  let infoKey = null;
+  function renderGameInfo() {
+    const box = $('[data-gameinfo]', main);
+    const s = S.game;
+    const k = JSON.stringify([s?.rules, s?.game?.id, s?.game?.rounds, s?.round?.no, s?.round?.phase]);
+    if (!box || k === infoKey) return;
+    infoKey = k;
+    set(box, gameInfoCard(s));
+  }
   await load();
   return {
     onRefresh: (t) => ['points', 'groups', 'challenges', 'submissions', 'announcements'].includes(t) && !$('.modal-bg') && load().catch(() => {}),
-    onGame: () => { if (!!S.game?.game !== !!$('.live-banner', main)) load().catch(() => {}); },
+    onGame: () => { if (!!S.game?.game !== !!$('.live-banner', main)) load().catch(() => {}); else renderGameInfo(); },
   };
 }
 
@@ -2106,15 +2154,17 @@ async function viewGame(main) {
     return s.round.phase === 'scored' ? a.points : a.suggested;
   };
   function scoringHtml(s) {
+    const sc = s.rules?.scoring || SCORING_FALLBACK;
+    const chips = [...new Set([0, sc.dup, sc.unique, sc.only])].sort((a, b) => a - b);
     const sums = Object.fromEntries(s.reveal.map((row) => [row.groupId, s.game.categories.reduce((a, _, i) => a + pointsOf(s, row.groupId, i), 0)]));
     return html`
-      <p class="small muted">Vorschlag nach klassischen Regeln (20 = als einzige, 10 = einzigartig, 5 = doppelt, 0 = leer/falscher Buchstabe). Tippe zum Ändern.</p>
+      <p class="small muted">Vorschlag: ${sc.only} = als einzige Gruppe etwas, ${sc.unique} = Wort hat sonst niemand, ${sc.dup} = doppelt, 0 = leer/falscher Buchstabe. Tippe zum Ändern.</p>
       ${s.game.categories.map((cat, i) => html`
         <div class="cat-block"><h4>${cat}</h4>
           ${s.reveal.map((row) => {
             const p = pointsOf(s, row.groupId, i);
             return html`<div class="ans-row admin"><div><span class="g">${row.name}</span><div class="a">${row.answers[i].value || '–'}</div></div>
-              <div class="score-chips">${[0, 5, 10, 20].map((v) => html`<button type="button" class="${p === v ? 'on' : ''}" data-score="${row.groupId}:${i}:${v}">${v}</button>`)}</div></div>`;
+              <div class="score-chips">${chips.map((v) => html`<button type="button" class="${p === v ? 'on' : ''}" data-score="${row.groupId}:${i}:${v}">${v}</button>`)}</div></div>`;
           })}
         </div>`)}
       <div class="sticky-actions">
@@ -2141,16 +2191,17 @@ async function viewGame(main) {
   function render(s) {
     const g = s.game;
     const r = s.round;
-    if (!g) return s.isAdmin ? createGameHtml() : html`
+    if (!g) return s.isAdmin ? createGameHtml(s) : html`
       <h1>Stadt Land Youth</h1>
       ${DEMO ? html`<div class="demobar stack" style="margin-bottom:14px"><b>🧪 Demo</b>
         <p class="small muted" style="margin:0">Im Camp eröffnet der Admin das Spiel. Hier kannst du es selbst starten – zwei Bot-Smallgroups spielen gegen dich.</p>
         <button class="btn primary block big" data-demo-game>Spiel gegen Bots starten</button></div>` : ''}
       <div class="card empty"><div class="big">🔤</div>Gerade läuft kein Spiel.<br>Sobald es losgeht, erscheint es hier – mit einem roten Punkt unten.</div>
       <div class="card section"><h3>So geht's</h3>
-        <p class="small muted" style="margin:0">1. Eine Person eurer Smallgroup tritt dem Spiel bei – dann seid ihr alle dabei.<br>2. Pro Smallgroup schreiben bis zu 2 Handys mit (stellt der Admin ein), die anderen sehen das Antwortblatt live und helfen mündlich.<br>3. Ein zufälliger Buchstabe erscheint, dann zählt es von 5 runter – füllt alle Kategorien aus.<br>4. Die erste Gruppe, die fertig ist, drückt STOPP – dann ist für alle Schluss!</p></div>`;
+        <p class="small muted" style="margin:0">1. Eine Person eurer Smallgroup tritt dem Spiel bei – dann seid ihr alle dabei.<br>2. Pro Smallgroup schreiben bis zu 2 Handys mit (stellt der Admin ein), die anderen sehen das Antwortblatt live und helfen mündlich.<br>3. Ein zufälliger Buchstabe erscheint, dann zählt es von 5 runter – füllt alle Kategorien aus.<br>4. Die erste Gruppe, die fertig ist, drückt STOPP – dann ist für alle Schluss!<br>5. Pro Spiel gibt es ${roundsText(s.rules?.rounds)}.</p></div>
+      <div class="card section"><h3>Punkte pro Kategorie</h3>${gameRulesList(s.rules)}</div>`;
 
-    const head = html`<div class="game-head"><div><div class="small muted">${r ? `Runde ${r.no}` : 'Lobby'}${s.usedLetters?.length ? ` · gespielt: ${s.usedLetters.join(' ')}` : ''}</div><h1>${g.title}</h1></div>${g.timeLimit ? html`<span class="badge">⏱ ${fmtTimer(g.timeLimit * 1000)}</span>` : ''}</div>`;
+    const head = html`<div class="game-head"><div><div class="small muted">${r ? `Runde ${r.no}${g.rounds ? ` von ${g.rounds}` : ''}` : `Lobby · ${roundsText(g.rounds)}`}${s.usedLetters?.length ? ` · gespielt: ${s.usedLetters.join(' ')}` : ''}</div><h1>${g.title}</h1></div>${g.timeLimit ? html`<span class="badge">⏱ ${fmtTimer(g.timeLimit * 1000)}</span>` : ''}</div>`;
     const joinBtn = !s.joined && !s.isAdmin
       ? (s.myGroupId ? html`<button class="btn primary block big" data-join>✋ Mit meiner Smallgroup beitreten</button>
           ${g.maxPlayers ? html`<p class="small muted center" style="margin:8px 0 0">Du schreibst dann für eure Smallgroup mit (max. ${g.maxPlayers === 1 ? '1 Handy' : `${g.maxPlayers} Handys`} pro Smallgroup).</p>` : ''}`
@@ -2162,18 +2213,25 @@ async function viewGame(main) {
 
     // Lobby / zwischen den Runden
     if (!r || phase === 'scored') {
+      const done = lastRoundDone(s);
+      const next = `Runde ${(r?.no || 0) + 1}${g.rounds ? ` von ${g.rounds}` : ''}`;
       return html`${head}
         ${s.isAdmin ? html`<div class="adminbar stack">
-            <button class="btn primary block big" data-start>▶ Runde ${(r?.no || 0) + 1} starten</button>
-            <div class="row"><button class="btn sm grow" data-finish>Spiel beenden</button>${r ? html`<button class="btn sm grow" data-discard>Letzte Runde verwerfen</button>` : ''}</div>
+            ${done ? html`<div class="center"><b>🏁 ${allPlayed(g.rounds)}</b><div class="small muted">Punkte sind vergeben – beende jetzt das Spiel.</div></div>
+              <button class="btn primary block big" data-finish>🏁 Spiel beenden</button>`
+              : html`<button class="btn primary block big" data-start>▶ ${next} starten</button>`}
+            <div class="row">${done ? '' : html`<button class="btn sm grow" data-finish>Spiel beenden</button>`}${r ? html`<button class="btn sm grow" data-discard>Letzte Runde verwerfen</button>` : ''}</div>
           </div>`
-          : s.joined ? html`<div class="card accent center"><b>Ihr seid dabei! ✅</b><div class="small muted">${r ? 'Nächste Runde startet gleich …' : 'Wartet, bis die Runde startet.'}</div></div>${seatsCard}` : joinBtn}
-        ${DEMO && !s.isAdmin && s.joined ? html`<div class="demobar section"><button class="btn primary block big" data-demo-round>▶ Demo: Runde ${(r?.no || 0) + 1} starten</button>
+          : s.joined ? html`<div class="card accent center"><b>${done ? 'Das war die letzte Runde! 🏁' : 'Ihr seid dabei! ✅'}</b><div class="small muted">${done ? 'Danke fürs Mitspielen – die Punkte zählen in der Rangliste.' : r ? 'Nächste Runde startet gleich …' : `Wartet, bis die Runde startet. Es gibt ${roundsText(g.rounds)}.`}</div></div>${seatsCard}` : joinBtn}
+        ${DEMO && !s.isAdmin && s.joined ? html`<div class="demobar section">${done
+          ? html`<button class="btn primary block big" data-demo-finish>🏁 Demo: Spiel beenden</button>`
+          : html`<button class="btn primary block big" data-demo-round>▶ Demo: ${next} starten</button>`}
           <p class="small muted" style="margin:8px 0 0">Im Camp startet der Admin die Runden – für alle gleichzeitig.</p></div>` : ''}
         ${r ? html`<div class="card section"><h3>Resultat Runde ${r.no} · ${r.letter}</h3><div class="small muted" style="margin-bottom:10px">${stopperText(r)}</div><div data-part="reveal"></div></div>` : ''}
         <div data-part="totals"></div>
         ${groupsCard}
-        <div class="card section"><h3>Kategorien</h3><div class="chips">${g.categories.map((c) => html`<span class="chip">${c}</span>`)}</div></div>`;
+        <div class="card section"><h3>Kategorien</h3><div class="chips">${g.categories.map((c) => html`<span class="chip">${c}</span>`)}</div></div>
+        <div class="card section"><h3>Punkte pro Kategorie</h3>${gameRulesList(s.rules)}</div>`;
     }
 
     if (phase === 'countdown') {
@@ -2222,8 +2280,9 @@ async function viewGame(main) {
       <div class="card" data-part="reveal"></div>`;
   }
 
-  function createGameHtml() {
+  function createGameHtml(s) {
     const d = S.config.defaults;
+    const lastRounds = s?.rules?.rounds || 2;
     return html`
       <h1>Stadt Land Youth</h1>
       <form class="card" id="cg">
@@ -2236,6 +2295,9 @@ async function viewGame(main) {
           <label class="field"><span>Buchstaben</span><input class="input" name="letters" value="${d.letters}"></label>
         </div>
         <p class="small muted" style="margin-top:-4px">Das Zeitlimit ist nur ein Sicherheitsnetz – normalerweise stoppt die schnellste Smallgroup.</p>
+        <label class="field"><span>Runden</span><select class="input" name="rounds">
+          ${[1, 2, 3].map((n) => html`<option value="${n}" ${n === lastRounds ? 'selected' : ''}>${roundsText(n)}</option>`)}</select></label>
+        <p class="small muted" style="margin-top:-4px">Danach ist das Spiel fertig. Punkte pro Kategorie: ${(s?.rules?.scoring || SCORING_FALLBACK).only} = als einzige Gruppe etwas, ${(s?.rules?.scoring || SCORING_FALLBACK).unique} = Wort hat sonst niemand, ${(s?.rules?.scoring || SCORING_FALLBACK).dup} = doppelt.</p>
         <label class="field"><span>Handys pro Smallgroup, die mitschreiben</span><select class="input" name="maxPlayers">
           <option value="1">1 Handy</option><option value="2" selected>2 Handys</option><option value="3">3 Handys</option><option value="4">4 Handys</option><option value="0">Unbegrenzt</option></select></label>
         <p class="small muted" style="margin-top:-4px">Wer für die Smallgroup beitritt, schreibt mit. Die anderen sehen das Antwortblatt live und helfen mündlich.</p>
@@ -2265,11 +2327,13 @@ async function viewGame(main) {
       if (S.me.group) await api('POST', '/api/game/join');
     });
     on('[data-demo-round]', () => S.demo.adminApi('POST', '/api/admin/game/round'));
+    on('[data-demo-finish]', () => S.demo.adminApi('POST', '/api/admin/game/finish'));
     on('[data-demo-score]', async () => S.demo.autoScore());
     on('[data-start]', () => api('POST', '/api/admin/game/round'));
     on('[data-forcestop]', () => api('POST', '/api/admin/game/stop'));
     const confirmOn = (sel, msg, fn) => { const el = $(sel, main); if (el) el.onclick = () => { if (confirm(msg)) busy(el, fn); }; };
-    confirmOn('[data-finish]', 'Spiel beenden? Die vergebenen Punkte bleiben.', () => api('POST', '/api/admin/game/finish'));
+    if (lastRoundDone(s)) on('[data-finish]', () => api('POST', '/api/admin/game/finish'));
+    else confirmOn('[data-finish]', 'Spiel beenden? Die vergebenen Punkte bleiben.', () => api('POST', '/api/admin/game/finish'));
     $$('[data-discard]', main).forEach((el) => (el.onclick = () => { if (confirm('Diese Runde verwerfen? Antworten und Punkte dieser Runde werden gelöscht.')) busy(el, () => api('POST', '/api/admin/game/discard')); }));
 
     const inputs = $$('.answers input', main);
@@ -2336,9 +2400,9 @@ async function viewBeamer(main) {
     } else if (!r || r.phase === 'scored') {
       const ranking = s.groups.map((x) => ({ ...x, total: s.totals[x.id] || 0 })).sort((a, b) => b.total - a.total);
       body = r ? html`
-        <div class="b-main"><div><h1 style="margin-bottom:4vh">Spielstand nach Runde ${r.no}</h1>
+        <div class="b-main"><div><h1 style="margin-bottom:4vh">${lastRoundDone(s) ? 'Endstand 🏁' : `Spielstand nach Runde ${r.no}${g.rounds ? ` von ${g.rounds}` : ''}`}</h1>
           <div class="b-lb">${ranking.slice(0, 8).map((x, i) => html`<div class="r"><b>${medal(i)}</b><span style="text-align:left">${x.name}</span><b>${x.total}</b></div>`)}</div></div></div>`
-        : html`<div class="b-main"><div><h1>${g.title}</h1><div class="b-sub">Joint jetzt mit eurer Smallgroup in der App! · ${location.host}</div>
+        : html`<div class="b-main"><div><h1>${g.title}</h1><div class="b-sub">${roundsText(g.rounds)} · Joint jetzt mit eurer Smallgroup in der App! · ${location.host}</div>
           <div class="b-groups">${s.groups.map((x) => html`<span>${x.name}</span>`)}</div></div></div>`;
     } else if (r.phase === 'countdown') {
       body = html`<div class="b-main">${stageHtml()}</div>`;
@@ -2351,7 +2415,7 @@ async function viewBeamer(main) {
         <table><thead><tr><th>Smallgroup</th>${g.categories.map((c) => html`<th>${c}</th>`)}</tr></thead>
         <tbody>${(s.reveal || []).map((row) => html`<tr><td><b>${row.name}</b></td>${row.answers.map((a) => html`<td>${a.value || '–'}</td>`)}</tr>`)}</tbody></table></div></div>`;
     }
-    set(main, html`<div class="beamer">${top(g ? `${g.title}${r ? ` · Runde ${r.no}` : ''}` : '')}${body}</div>`);
+    set(main, html`<div class="beamer">${top(g ? `${g.title}${r ? ` · Runde ${r.no}${g.rounds ? `/${g.rounds}` : ''}` : ''}` : '')}${body}</div>`);
   }
 
   await loadLb();

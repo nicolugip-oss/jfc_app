@@ -11,6 +11,10 @@ export const DEFAULT_CATEGORIES = [
   'Stadt', 'Land', 'Fluss', 'Biblische Person', 'Worship-Song', 'Essen', 'Tier', 'Promi',
 ];
 export const DEFAULT_LETTERS = 'ABCDEFGHIJKLMNOPRSTUVWZ';
+// Punkte pro Kategorie – bewusst klein, damit das Spiel neben den Challenges nicht alles entscheidet
+export const SCORING = { only: 5, unique: 2, dup: 1 };
+export const MAX_ROUNDS = 3;
+export const DEFAULT_ROUNDS = 2;
 
 const bad = (m) => new HttpError(400, m);
 
@@ -19,7 +23,8 @@ export function normalize(s) {
     .replace(/ß/g, 'ss').replace(/[^a-z0-9]+/g, ' ').trim();
 }
 
-// Klassische Regeln: 20 = einzige Gruppe mit Antwort, 10 = einzigartig, 5 = doppelt, 0 = leer/falsch
+// 5 = einzige Gruppe mit einer Antwort in dieser Kategorie, 2 = Wort hat sonst niemand,
+// 1 = mindestens eine andere Gruppe hat dasselbe Wort, 0 = leer/falscher Buchstabe
 export function suggestPoints(letter, categoryCount, groupIds, answers) {
   const L = normalize(letter);
   const out = {};
@@ -32,7 +37,7 @@ export function suggestPoints(letter, categoryCount, groupIds, answers) {
     for (const g of valid) {
       const n = normalize(answers[g][i]);
       const dup = valid.some((o) => o !== g && normalize(answers[o][i]) === n);
-      out[g][i] = valid.length === 1 ? 20 : dup ? 5 : 10;
+      out[g][i] = valid.length === 1 ? SCORING.only : dup ? SCORING.dup : SCORING.unique;
     }
   }
   return out;
@@ -50,9 +55,17 @@ export function createGame(io) {
     !!groupId && !!one('SELECT 1 FROM game_groups WHERE game_id = ? AND group_id = ?', gameId, groupId);
 
   // ---------- Zustand, der an die Handys geschickt wird ----------
+  // Regeln für die Startseite: Punkte und Runden (ohne laufendes Spiel: wie beim letzten Spiel)
+  function rules(g) {
+    const last = g || one('SELECT rounds, categories FROM games ORDER BY id DESC LIMIT 1');
+    let cats = DEFAULT_CATEGORIES.length;
+    try { if (last) cats = JSON.parse(last.categories).length; } catch { /* Standard */ }
+    return { scoring: SCORING, rounds: g ? g.rounds || 0 : last?.rounds || DEFAULT_ROUNDS, categories: cats };
+  }
+
   function baseState() {
     const g = activeGame();
-    if (!g) return { game: null };
+    if (!g) return { game: null, rules: rules(null) };
     const categories = JSON.parse(g.categories);
     const groups = all(`SELECT gr.id, gr.name FROM game_groups gg JOIN groups gr ON gr.id = gg.group_id
                         WHERE gg.game_id = ? ORDER BY gg.joined_at`, g.id);
@@ -70,8 +83,8 @@ export function createGame(io) {
     const usedLetters = all('SELECT letter FROM rounds WHERE game_id = ? ORDER BY no', g.id).map((r) => r.letter);
     const r = lastRound(g.id);
     const state = {
-      game: { id: g.id, title: g.title, categories, timeLimit: g.time_limit, maxPlayers: g.max_players },
-      groups, totals, usedLetters, round: null, progress: null, reveal: null, _answers: {}, _players: players,
+      game: { id: g.id, title: g.title, categories, timeLimit: g.time_limit, maxPlayers: g.max_players, rounds: g.rounds || 0 },
+      rules: rules(g), groups, totals, usedLetters, round: null, progress: null, reveal: null, _answers: {}, _players: players,
     };
     if (!r) return state;
 
@@ -218,7 +231,7 @@ export function createGame(io) {
     stateForUser: (user) => stateFor(user, baseState()),
     resume: schedule,
 
-    create({ title, categories, timeLimit, letters, maxPlayers }) {
+    create({ title, categories, timeLimit, letters, maxPlayers, rounds }) {
       if (activeGame()) throw bad('Es läuft schon ein Spiel – beende es zuerst');
       const cats = (Array.isArray(categories) ? categories : String(categories || '').split('\n'))
         .map((c) => String(c).trim()).filter(Boolean).slice(0, 15);
@@ -227,11 +240,12 @@ export function createGame(io) {
       if (!L) throw bad('Mindestens einen Buchstaben angeben');
       const limit = Math.max(0, Math.min(1800, parseInt(timeLimit, 10) || 0));
       const seats = Math.max(0, Math.min(20, parseInt(maxPlayers, 10) || 0)); // 0 = unbegrenzt
+      const n = Math.max(1, Math.min(MAX_ROUNDS, parseInt(rounds, 10) || DEFAULT_ROUNDS));
       const name = String(title || 'Stadt Land Youth').trim().slice(0, 60) || 'Stadt Land Youth';
-      run('INSERT INTO games (title, categories, time_limit, letters, max_players, created_at) VALUES (?, ?, ?, ?, ?, ?)',
-        name, JSON.stringify(cats), limit, L, seats, now());
+      run('INSERT INTO games (title, categories, time_limit, letters, max_players, rounds, created_at) VALUES (?, ?, ?, ?, ?, ?, ?)',
+        name, JSON.stringify(cats), limit, L, seats, n, now());
       broadcast();
-      return { title: name, maxPlayers: seats };
+      return { title: name, maxPlayers: seats, rounds: n };
     },
 
     // Smallgroup tritt bei – wer beitritt, schreibt auch gleich mit
@@ -274,6 +288,7 @@ export function createGame(io) {
       if (!g) throw bad('Es läuft gerade kein Spiel');
       const r = lastRound(g.id);
       if (r && r.phase !== 'scored') throw bad('Bitte zuerst die aktuelle Runde auswerten (oder verwerfen)');
+      if (g.rounds && (r?.no || 0) >= g.rounds) throw bad(`${g.rounds === 1 ? 'Die Runde ist' : `Alle ${g.rounds} Runden sind`} gespielt – beende das Spiel`);
       const joined = one('SELECT COUNT(*) AS n FROM game_groups WHERE game_id = ?', g.id).n;
       if (!joined) throw bad('Noch keine Smallgroup ist beigetreten');
       const used = new Set(all('SELECT letter FROM rounds WHERE game_id = ?', g.id).map((x) => x.letter));

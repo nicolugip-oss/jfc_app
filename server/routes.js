@@ -1024,7 +1024,7 @@ export function apiRouter({ io, game }) {
       const seats = g.maxPlayers ? ` Pro Smallgroup schreiben ${g.maxPlayers === 1 ? '1 Handy' : `${g.maxPlayers} Handys`} mit.` : '';
       push = await sendPush({
         title: `🔤 ${g.title} startet!`,
-        body: `Tritt jetzt mit deiner Smallgroup bei.${seats}`,
+        body: `${g.rounds === 1 ? '1 Runde' : `${g.rounds} Runden`} – tritt jetzt mit deiner Smallgroup bei.${seats}`,
         url: '#/spiel',
         tag: 'game',
       }, { excludeUserId: req.user.id });

@@ -162,6 +162,7 @@ addColumn('challenges', 'thumb', 'TEXT');
 addColumn('gallery_photos', 'official', 'INTEGER NOT NULL DEFAULT 1');
 addColumn('gallery_photos', 'group_id', 'INTEGER REFERENCES groups(id) ON DELETE SET NULL');
 addColumn('games', 'max_players', 'INTEGER NOT NULL DEFAULT 0'); // 0 = unbegrenzt
+addColumn('games', 'rounds', 'INTEGER NOT NULL DEFAULT 0');      // Runden pro Spiel (1–3), 0 = unbegrenzt (Spiele von vor dem Update)
 addColumn('challenges', 'kind', "TEXT NOT NULL DEFAULT 'challenge'"); // challenge | task (Bonus-Task, ganzes Camp)
 addColumn('challenges', 'group_photo', 'INTEGER NOT NULL DEFAULT 0');   // 1 = hochgeladenes Foto wird Smallgroup-Bild
 addColumn('groups', 'image', 'TEXT');                                    // Profilbild der Smallgroup (Datei in UPLOAD_DIR)
