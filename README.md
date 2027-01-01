@@ -36,7 +36,8 @@ Für das echte Camp, mit allen Handys live verbunden und mit Mails, braucht es d
 - **Live:** Lädt jemand ein Foto hoch, sehen es alle anderen sofort. Sie bekommen einen Hinweis, und Galerie und Startseite aktualisieren sich von selbst. Nach einem Funkloch oder wenn das Handy gesperrt war, lädt die App beim Zurückkommen automatisch nach.
 - **App installieren:** Wer die Seite im Browser öffnet, sieht auf der Login-Seite die Anleitung (iPhone) bzw. einen „Installieren“-Knopf (Android).
 - **Rangliste** mit Gruppenbild und Aufschlüsselung nach Challenges, Spiel und Bonus & Tasks
-- **Stadt Land Youth** live mitspielen. Alle aus der Smallgroup können gleichzeitig auf ihren Handys mittippen.
+- **Stadt Land Youth** live mitspielen. Alle aus der Smallgroup können gleichzeitig auf ihren Handys mittippen. In der **Open Lobby** spielt jede Person für sich, ohne Smallgroup und ohne Rangliste.
+- **Registrieren geht auch ohne Smallgroup** („Ohne“), z.B. nur für die Open Lobby. Beitreten kann man später auf der Startseite.
 
 **Für Admins** (ein gemeinsames Admin-Konto, mehrere Leute können gleichzeitig eingeloggt sein)
 - **Die Camp-Challenges und Tasks sind schon drin:** Start-Challenge „Euer JFC-Gruppenbild“, Rainbow Hunt (Tag 1), Black Stories – Bible Edition (3 Geschichten) und „Wer bin ich?“ (5 Rätsel) mit Antwortfeldern und Lösungen, Camp News, No Talent Talent Show sowie die Tasks Bibel-TikTok, Worship-Flashmob, Black Stories – Bonusrunde, Wer bin ich? – Bonusrunde, Neue Gesichter, Helfende Hände und Countdown ins 2027. Sie werden als **Entwürfe** angelegt, mit Titelbild (`server/challenge-presets.js`, Bilder in `server/presets/`). Kommen neue Vorlagen dazu, erscheinen sie nach dem nächsten Update auch auf einem laufenden Server als Entwurf. Was du gelöscht hast, kommt nicht zurück. Ersetzte Vorlagen (Kreuzworträtsel, Rätsel ohne Antwortfelder) verschwinden beim Update, solange sie unveränderte Entwürfe sind. Mit **„🚀 Freischalten“** gehen sie sofort live oder **⏰ automatisch zu einer gewählten Zeit** (z.B. ab der ersten Smallgroup-Zeit), auf Wunsch mit Ankündigung und Push. Mit **„📄 Duplizieren“** wird z.B. ein Rätsel für den nächsten Tag kopiert.
@@ -57,6 +58,13 @@ Für das echte Camp, mit allen Handys live verbunden und mit Mails, braucht es d
 
 ## Stadt Land Youth: Ablauf
 
+Es gibt zwei Spielarten, der Admin wählt sie beim Eröffnen:
+
+- **👥 Smallgroups:** Smallgroups spielen gegeneinander, die Punkte zählen in der Rangliste (Ablauf unten).
+- **🙋 Open Lobby:** Jede Person tritt einzeln bei und spielt für sich, auch ohne Smallgroup. Die Punkte zählen nur in diesem Spiel, die Rangliste bleibt unverändert. Die Rundenzahl ist frei: offen (bis der Admin das Spiel beendet) oder 1 bis 10. Der Admin kann mit „Selbst mitspielen“ auch mitmachen. Nach dem Spiel bleibt der **Endstand** im Spiel-Tab und auf dem Beamer sichtbar, bis das nächste Spiel startet. Der Push an alle ist hier nicht vorgewählt.
+
+Ablauf mit Smallgroups:
+
 1. Der Admin eröffnet ein Spiel. Er legt fest:
    - Kategorien, ein optionales Zeitlimit und die Buchstaben
    - **wie viele Runden** gespielt werden (1–3, Standard wie beim letzten Spiel). Nach der letzten Runde lässt die App keine weitere starten, der Admin beendet das Spiel.
@@ -67,7 +75,7 @@ Für das echte Camp, mit allen Handys live verbunden und mit Mails, braucht es d
 4. Der Admin startet die Runde. Auf allen Handys und auf dem Beamer **würfelt sich gleichzeitig ein Buchstabe aus**, dann zählt es **5 … 4 … 3 … 2 … 1** herunter.
 5. Die Gruppen füllen die Kategorien aus. Die Eingaben werden live zwischen den Handys derselben Gruppe synchronisiert.
 6. Sobald **eine Gruppe alles ausgefüllt hat und STOPP drückt, ist für alle Schluss**.
-7. Der Admin sieht alle Antworten mit einem **Punktevorschlag** pro Kategorie: **5** = nur diese Smallgroup hat etwas Gültiges, **2** = das Wort hat sonst niemand, **1** = mindestens eine andere Smallgroup hat dasselbe Wort, 0 = leer oder falscher Buchstabe. Er kann jede Antwort per Tipp ändern und vergibt dann die Punkte. Die Punkte sind bewusst klein, damit das Spiel vor jeder Session neben den Challenges nicht alles entscheidet (bei 8 Kategorien höchstens 40 pro Runde, meist eher 10–20). Die Werte stehen in `server/game.js` (`SCORING`).
+7. Der Admin sieht alle Antworten mit einem **Punktevorschlag** pro Kategorie: **5** = nur diese Smallgroup hat etwas Gültiges, **2** = das Wort hat sonst niemand, **1** = mindestens eine andere Smallgroup hat dasselbe Wort, 0 = leer, falscher Buchstabe oder **nur der Anfangsbuchstabe** (z.B. „B“ oder „B.“, das steht nach STOPP sofort bei allen auf 0). Er kann jede Antwort per Tipp ändern und vergibt dann die Punkte. Die Punkte sind bewusst klein, damit das Spiel vor jeder Session neben den Challenges nicht alles entscheidet (bei 8 Kategorien höchstens 40 pro Runde, meist eher 10–20). Die Werte stehen in `server/game.js` (`SCORING`).
 8. Die Teilnehmenden sehen auf der **Startseite** eine Karte „Stadt Land Youth“ mit der Anzahl Runden, der laufenden Runde und den Punkten pro Kategorie.
 
 ## Go-Live-Checkliste (für ca. 170 Personen)

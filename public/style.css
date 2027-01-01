@@ -475,3 +475,4 @@ input[type=datetime-local].input::-webkit-date-and-time-value { text-align: left
 .vote-row .vote-thumb .play { transform: scale(.6); }
 .vote-row.me b { text-decoration: underline; text-underline-offset: 3px; }
 .vote-prize { font-weight: 900; font-stretch: 125%; font-style: italic; font-size: 20px; }
+.chip.me [data-kick] { color: inherit; border-color: currentColor; }

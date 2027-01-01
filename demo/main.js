@@ -213,9 +213,16 @@ let botTimer = null;
 const botGroups = () => M.db.all(`SELECT g.id AS groupId, MIN(u.id) AS userId FROM users u JOIN groups g ON g.id = u.group_id
   WHERE u.username LIKE '%@bot.demo' GROUP BY g.id ORDER BY g.id`);
 
-function makePlan(round, categories) {
-  return botGroups().map((b, n) => {
-    const strong = n === 0; // die erste Bot-Gruppe ist schnell und drückt STOPP
+// Open Lobby: jeder Bot spielt für sich
+const botUsers = () => M.db.all("SELECT id AS userId, group_id AS groupId FROM users WHERE username LIKE '%@bot.demo' ORDER BY id");
+const botsOf = (g) => (g.mode === 'solo' ? botUsers() : botGroups());
+const botJoined = (g, b) => (g.mode === 'solo'
+  ? M.db.one('SELECT 1 FROM game_solo WHERE game_id = ? AND user_id = ?', g.id, b.userId)
+  : M.db.one('SELECT 1 FROM game_groups WHERE game_id = ? AND group_id = ?', g.id, b.groupId));
+
+function makePlan(g, round, categories) {
+  return botsOf(g).map((b, n) => {
+    const strong = n === 0; // der erste Bot ist schnell und drückt STOPP
     const skill = strong ? 0.97 : 0.6;
     const answers = categories.map((c) => (Math.random() < skill ? pickWord(c, round.letter) : null));
     let t = rand(2500, 5000);
@@ -230,8 +237,8 @@ function botTick() {
   try {
     const g = M.db.one("SELECT * FROM games WHERE status = 'active' ORDER BY id DESC LIMIT 1");
     if (!g) return;
-    for (const b of botGroups()) {
-      if (Date.now() - g.created_at > 1500 && !M.db.one('SELECT 1 FROM game_groups WHERE game_id = ? AND group_id = ?', g.id, b.groupId)) {
+    for (const b of botsOf(g)) {
+      if (Date.now() - g.created_at > 1500 && !botJoined(g, b)) {
         engine.join(M.auth.loadUser(b.userId));
       }
     }
@@ -239,10 +246,10 @@ function botTick() {
     if (!r) return;
     const playing = r.phase === 'playing' || (r.phase === 'countdown' && Date.now() >= r.play_at);
     if (!playing) return;
-    if (!plans.has(r.id)) plans.set(r.id, makePlan(r, JSON.parse(g.categories)));
+    if (!plans.has(r.id)) plans.set(r.id, makePlan(g, r, JSON.parse(g.categories)));
     const elapsed = Date.now() - r.play_at;
     for (const p of plans.get(r.id)) {
-      if (!M.db.one('SELECT 1 FROM game_groups WHERE game_id = ? AND group_id = ?', g.id, p.groupId)) continue;
+      if (!botJoined(g, p)) continue;
       const bot = M.auth.loadUser(p.userId);
       for (const s of p.steps) {
         if (s.done || s.at > elapsed) continue;

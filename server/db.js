@@ -183,6 +183,22 @@ db.exec(`CREATE TABLE IF NOT EXISTS votes (   -- Note einer Smallgroup für das 
   updated_at INTEGER NOT NULL,
   PRIMARY KEY (submission_id, group_id)
 )`);
+addColumn('games', 'mode', "TEXT NOT NULL DEFAULT 'groups'");           // groups = Smallgroups (zählt in der Rangliste) | solo = Open Lobby
+addColumn('rounds', 'stopped_user', 'INTEGER REFERENCES users(id) ON DELETE SET NULL'); // Open Lobby: wer STOPP gedrückt hat
+db.exec(`CREATE TABLE IF NOT EXISTS game_solo (   -- Open Lobby: wer mitspielt (jede Person für sich)
+  game_id INTEGER NOT NULL REFERENCES games(id) ON DELETE CASCADE,
+  user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+  joined_at INTEGER NOT NULL,
+  PRIMARY KEY (game_id, user_id)
+);
+CREATE TABLE IF NOT EXISTS solo_answers (          -- Open Lobby: Antworten pro Person (sonst Tabelle answers)
+  round_id INTEGER NOT NULL REFERENCES rounds(id) ON DELETE CASCADE,
+  user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+  idx INTEGER NOT NULL,
+  value TEXT NOT NULL DEFAULT '',
+  points INTEGER,
+  PRIMARY KEY (round_id, user_id, idx)
+)`);
 db.exec("UPDATE users SET verified = 1 WHERE role = 'admin'");
 
 const num = (v) => (typeof v === 'bigint' ? Number(v) : v);

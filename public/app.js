@@ -518,11 +518,13 @@ async function afterLogin() {
   go('/');
 }
 
-function groupPicker(mode = 'join') {
+// none: auch «Ohne Smallgroup» anbieten (Registrierung)
+function groupPicker(mode = 'join', { none = false } = {}) {
   return html`
     <div class="seg" data-seg>
-      <button type="button" data-mode="join" class="${mode === 'join' ? 'on' : ''}">Smallgroup beitreten</button>
+      <button type="button" data-mode="join" class="${mode === 'join' ? 'on' : ''}">${none ? 'Beitreten' : 'Smallgroup beitreten'}</button>
       <button type="button" data-mode="create" class="${mode === 'create' ? 'on' : ''}">Neue erstellen</button>
+      ${none ? html`<button type="button" data-mode="none" class="${mode === 'none' ? 'on' : ''}">Ohne</button>` : ''}
     </div>
     <input type="hidden" name="groupMode" value="${mode}">
     <label class="field" data-for="join"><span>Code deiner Smallgroup</span>
@@ -539,6 +541,7 @@ function bindGroupPicker(root) {
     $('[data-for=create]', root).classList.toggle('hidden', mode !== 'create');
     $('[data-hint]', root).textContent = mode === 'join'
       ? 'Am einfachsten: Lass dir von deiner Smallgroup den Einladungslink schicken. Oder gib hier den Code ein.'
+      : mode === 'none' ? 'Du spielst ohne Smallgroup, z.B. in der Open Lobby von Stadt Land Youth. Beitreten kannst du später auf der Startseite.'
       : 'Nur EINE Person pro Smallgroup erstellt die Gruppe und lädt danach alle anderen mit einem Link ein.';
   };
   $$('[data-seg] button', root).forEach((b) => (b.onclick = () => apply(b.dataset.mode)));
@@ -559,7 +562,7 @@ async function viewRegister(main, { query }) {
       <label class="field"><span>E-Mail</span><input class="input" name="email" type="email" maxlength="120" required autocapitalize="none" spellcheck="false" autocomplete="email"></label>
       <label class="field"><span>Passwort (mind. 8 Zeichen)</span><input class="input" name="password" type="password" minlength="8" required autocomplete="new-password"></label>
       ${inviteName ? html`<input type="hidden" name="groupMode" value="join"><input type="hidden" name="groupCode" value="${code}">`
-        : html`<h3 style="margin-top:18px">Deine Smallgroup</h3>${groupPicker('join')}`}
+        : html`<h3 style="margin-top:18px">Deine Smallgroup</h3>${groupPicker('join', { none: true })}`}
       <div data-msg></div>
       <button class="btn primary block big">Konto erstellen</button>
     </form>
@@ -986,14 +989,24 @@ const roundsText = (n) => (n ? (n === 1 ? '1 Runde' : `${n} Runden`) : 'beliebig
 const SCORING_FALLBACK = { only: 5, unique: 2, dup: 1 };
 const allPlayed = (n) => (n === 1 ? 'Die Runde ist gespielt' : `Alle ${n} Runden sind gespielt`);
 const lastRoundDone = (s) => !!(s?.game?.rounds && s.round?.phase === 'scored' && s.round.no >= s.game.rounds);
+// rules.solo = Open Lobby: jede Person spielt für sich, Punkte zählen nur in diesem Spiel
 function gameRulesList(rules) {
   const p = rules?.scoring || SCORING_FALLBACK;
+  const solo = rules?.solo;
   return html`<ul class="rules">
-    <li><b>${p.only}</b><span>Nur ihr habt in der Kategorie etwas Gültiges</span></li>
-    <li><b>${p.unique}</b><span>Euer Wort hat sonst niemand</span></li>
-    <li><b>${p.dup}</b><span>Eine andere Smallgroup hat dasselbe Wort</span></li>
-    <li><b>0</b><span>Leer oder falscher Buchstabe</span></li>
+    <li><b>${p.only}</b><span>${solo ? 'Nur du hast' : 'Nur ihr habt'} in der Kategorie etwas Gültiges</span></li>
+    <li><b>${p.unique}</b><span>${solo ? 'Dein' : 'Euer'} Wort hat sonst niemand</span></li>
+    <li><b>${p.dup}</b><span>${solo ? 'Jemand anderes' : 'Eine andere Smallgroup'} hat dasselbe Wort</span></li>
+    <li><b>0</b><span>Leer, falscher Buchstabe oder nur der Anfangsbuchstabe</span></li>
   </ul>`;
+}
+// Endstand der letzten Open Lobby (zählt nicht in der Rangliste, darum hier)
+function lastResultCard(s) {
+  const l = s?.last;
+  if (!l) return '';
+  return html`<div class="card section"><h3>🏁 Endstand ${l.title}</h3>
+    <div class="small muted">Letzte Open Lobby · ${roundsText(l.rounds)} · ohne Rangliste</div>
+    <ul class="ledger" style="margin:8px 0 0">${l.ranking.map((x, i) => html`<li><span>${medal(i)} ${x.id === S.me?.user.id ? html`<b>${x.name}</b>` : x.name}</span><span class="amt">${x.total}</span></li>`)}</ul></div>`;
 }
 function gameInfoCard(s) {
   const rules = s?.rules;
@@ -1002,8 +1015,10 @@ function gameInfoCard(s) {
   const r = s.round;
   const n = g ? g.rounds : rules.rounds;
   const of = n ? ` von ${n}` : '';
-  const status = !g ? `Vor jeder Session spielen alle Smallgroups gegeneinander: <b>${roundsText(n)}</b> pro Spiel.`
-    : !r ? `Das Spiel ist offen: <b>${roundsText(n)}</b>. Tretet jetzt bei!`
+  const solo = rules.solo;
+  const status = !g ? (solo ? 'Open Lobby: Jede Person spielt für sich. Gerade läuft kein Spiel.'
+    : `Vor jeder Session spielen alle Smallgroups gegeneinander: <b>${roundsText(n)}</b> pro Spiel.`)
+    : !r ? (solo ? 'Die Open Lobby ist offen: Jede Person spielt für sich. Tritt jetzt bei!' : `Das Spiel ist offen: <b>${roundsText(n)}</b>. Tretet jetzt bei!`)
       : lastRoundDone(s) ? `${allPlayed(n)} 🏁`
         : r.phase === 'scored' ? `Runde ${r.no}${of} ist ausgewertet, gleich geht's weiter.`
           : `<b>Runde ${r.no}${of} läuft!</b>`;
@@ -1012,7 +1027,7 @@ function gameInfoCard(s) {
     <p class="small" style="margin:6px 0 10px">${raw(status)}</p>
     <div class="small muted">Punkte pro Kategorie (${rules.categories} Kategorien):</div>
     ${gameRulesList(rules)}
-    <p class="small muted" style="margin:0">Pro Runde gibt es also bis ${rules.categories * (rules.scoring?.only || 5)} Punkte. Sie zählen in der Rangliste unter «Spiel».</p>
+    <p class="small muted" style="margin:0">Pro Runde gibt es also bis ${rules.categories * (rules.scoring?.only || 5)} Punkte. ${solo ? 'Sie zählen nur in diesem Spiel, nicht in der Rangliste.' : 'Sie zählen in der Rangliste unter «Spiel».'}</p>
   </a>`;
 }
 
@@ -1033,7 +1048,7 @@ async function viewHome(main) {
 
     set(main, html`
       <div class="hello">Hey ${me.user.name.split(' ')[0]} 👋</div>
-      ${game ? html`<a class="card accent live-banner" href="#/spiel"><span class="pulse"></span><div class="grow"><b>${game.title} läuft!</b><div class="small muted">${S.game.joined || isAdmin() ? 'Zum Spiel →' : 'Jetzt mit deiner Smallgroup beitreten →'}</div></div></a>` : ''}
+      ${game ? html`<a class="card accent live-banner" href="#/spiel"><span class="pulse"></span><div class="grow"><b>${game.title} läuft!</b><div class="small muted">${S.game.joined || isAdmin() ? 'Zum Spiel →' : game.solo ? 'Open Lobby – jetzt mitspielen →' : 'Jetzt mit deiner Smallgroup beitreten →'}</div></div></a>` : ''}
 
       ${announcementsSection(news)}
       ${pushCard}
@@ -2161,7 +2176,7 @@ const fmtTimer = (ms) => { const s = Math.max(0, Math.ceil(ms / 1000)); return `
 
 // Wer schreibt in meiner Smallgroup mit? (max. Handys pro Smallgroup, vom Admin festgelegt)
 function seatsHtml(s) {
-  if (!s?.game || s.isAdmin || !s.joined) return '';
+  if (!s?.game || s.game.solo || s.isAdmin || !s.joined) return '';
   const max = s.game.maxPlayers;
   if (!max) return html`<p class="small muted" style="margin:0">✍️ Alle aus eurer Smallgroup können mitschreiben.</p>`;
   const me = S.me?.user.id;
@@ -2284,7 +2299,7 @@ async function viewGame(main) {
     set($('[data-part=progress]', main), s.game && s.progress ? progressHtml(s) : '');
     set($('[data-part=totals]', main), s.game ? totalsHtml(s) : '');
     if (s.reveal) set($('[data-part=reveal]', main), s.isAdmin ? scoringHtml(s) : revealHtml(s));
-    $$('[data-kick]', main).forEach((b) => (b.onclick = () => { if (confirm('Smallgroup aus dem Spiel entfernen?')) busy(b, () => api('POST', `/api/admin/game/kick/${b.dataset.kick}`)); }));
+    $$('[data-kick]', main).forEach((b) => (b.onclick = () => { if (confirm(S.game?.game?.solo ? 'Diese Person aus dem Spiel entfernen?' : 'Smallgroup aus dem Spiel entfernen?')) busy(b, () => api('POST', `/api/admin/game/kick/${b.dataset.kick}`)); }));
     if (s.isAdmin && s.reveal) bindScoring(s);
   }
 
@@ -2295,7 +2310,7 @@ async function viewGame(main) {
       ${scored ? html`<div class="sums" style="margin-bottom:12px">${[...s.reveal].sort((a, b) => sums[b.groupId] - sums[a.groupId]).map((row) => html`<span class="chip ${row.groupId === s.myGroupId ? 'me' : ''}">${row.name}: ${signed(sums[row.groupId])}</span>`)}</div>` : ''}
       ${s.game.categories.map((cat, i) => html`
         <div class="cat-block"><h4>${cat}</h4>
-          ${s.reveal.map((row) => html`<div class="ans-row ${row.groupId === s.myGroupId ? 'mine' : ''}"><span class="g">${row.name}</span><span class="a">${row.answers[i].value || '–'}</span><span class="pts">${scored ? signed(row.answers[i].points) : ''}</span></div>`)}
+          ${s.reveal.map((row) => html`<div class="ans-row ${row.groupId === s.myGroupId ? 'mine' : ''}"><span class="g">${row.name}</span><span class="a">${row.answers[i].value || '–'}</span><span class="pts">${scored ? signed(row.answers[i].points) : row.answers[i].zero ? '0' : ''}</span></div>`)}
         </div>`)}`;
   }
 
@@ -2310,7 +2325,7 @@ async function viewGame(main) {
     const chips = [...new Set([0, sc.dup, sc.unique, sc.only])].sort((a, b) => a - b);
     const sums = Object.fromEntries(s.reveal.map((row) => [row.groupId, s.game.categories.reduce((a, _, i) => a + pointsOf(s, row.groupId, i), 0)]));
     return html`
-      <p class="small muted">Vorschlag: ${sc.only} = als einzige Gruppe etwas, ${sc.unique} = Wort hat sonst niemand, ${sc.dup} = doppelt, 0 = leer/falscher Buchstabe. Tippe zum Ändern.</p>
+      <p class="small muted">Vorschlag: ${sc.only} = als einzige ${s.game.solo ? 'Person' : 'Gruppe'} etwas, ${sc.unique} = Wort hat sonst niemand, ${sc.dup} = doppelt, 0 = leer, falscher Buchstabe oder nur der Anfangsbuchstabe. Tippe zum Ändern.</p>
       ${s.game.categories.map((cat, i) => html`
         <div class="cat-block"><h4>${cat}</h4>
           ${s.reveal.map((row) => {
@@ -2343,23 +2358,30 @@ async function viewGame(main) {
   function render(s) {
     const g = s.game;
     const r = s.round;
-    if (!g) return s.isAdmin ? createGameHtml(s) : html`
+    const solo = g ? g.solo : s.rules?.solo;
+    if (!g) return s.isAdmin ? html`${createGameHtml(s)}${lastResultCard(s)}` : html`
       <h1>Stadt Land Youth</h1>
       ${DEMO ? html`<div class="demobar stack" style="margin-bottom:14px"><b>🧪 Demo</b>
         <p class="small muted" style="margin:0">Im Camp eröffnet der Admin das Spiel. Hier kannst du es selbst starten – zwei Bot-Smallgroups spielen gegen dich.</p>
-        <button class="btn primary block big" data-demo-game>Spiel gegen Bots starten</button></div>` : ''}
+        <button class="btn primary block big" data-demo-game>Spiel gegen Bots starten</button>
+        <button class="btn block" data-demo-solo>🙋 Open Lobby (jede Person für sich)</button></div>` : ''}
       <div class="card empty"><div class="big">🔤</div>Gerade läuft kein Spiel.<br>Sobald es losgeht, erscheint es hier – mit einem roten Punkt unten.</div>
+      ${lastResultCard(s)}
       <div class="card section"><h3>So geht's</h3>
-        <p class="small muted" style="margin:0">1. Eine Person eurer Smallgroup tritt dem Spiel bei – dann seid ihr alle dabei.<br>2. Pro Smallgroup schreiben bis zu 2 Handys mit (stellt der Admin ein), die anderen sehen das Antwortblatt live und helfen mündlich.<br>3. Ein zufälliger Buchstabe erscheint, dann zählt es von 5 runter – füllt alle Kategorien aus.<br>4. Die erste Gruppe, die fertig ist, drückt STOPP – dann ist für alle Schluss!<br>5. Pro Spiel gibt es ${roundsText(s.rules?.rounds)}.</p></div>
+        ${solo ? html`<p class="small muted" style="margin:0">1. Tritt der Open Lobby bei – du spielst für dich allein, ohne Smallgroup.<br>2. Ein zufälliger Buchstabe erscheint, dann zählt es von 5 runter – fülle alle Kategorien aus.<br>3. Wer zuerst fertig ist, drückt STOPP – dann ist für alle Schluss!<br>4. Die Punkte zählen nur in diesem Spiel, nicht in der Rangliste.</p></div>`
+        : html`<p class="small muted" style="margin:0">1. Eine Person eurer Smallgroup tritt dem Spiel bei – dann seid ihr alle dabei.<br>2. Pro Smallgroup schreiben bis zu 2 Handys mit (stellt der Admin ein), die anderen sehen das Antwortblatt live und helfen mündlich.<br>3. Ein zufälliger Buchstabe erscheint, dann zählt es von 5 runter – füllt alle Kategorien aus.<br>4. Die erste Gruppe, die fertig ist, drückt STOPP – dann ist für alle Schluss!<br>5. Pro Spiel gibt es ${roundsText(s.rules?.rounds)}.</p></div>`}
       <div class="card section"><h3>Punkte pro Kategorie</h3>${gameRulesList(s.rules)}</div>`;
 
-    const head = html`<div class="game-head"><div><div class="small muted">${r ? `Runde ${r.no}${g.rounds ? ` von ${g.rounds}` : ''}` : `Lobby · ${roundsText(g.rounds)}`}${s.usedLetters?.length ? ` · gespielt: ${s.usedLetters.join(' ')}` : ''}</div><h1>${g.title}</h1></div>${g.timeLimit ? html`<span class="badge">⏱ ${fmtTimer(g.timeLimit * 1000)}</span>` : ''}</div>`;
-    const joinBtn = !s.joined && !s.isAdmin
+    const head = html`<div class="game-head"><div><div class="small muted">${r ? `Runde ${r.no}${g.rounds ? ` von ${g.rounds}` : ''}` : `${solo ? 'Open Lobby' : 'Lobby'} · ${roundsText(g.rounds)}`}${s.usedLetters?.length ? ` · gespielt: ${s.usedLetters.join(' ')}` : ''}</div><h1>${g.title}</h1></div>${g.timeLimit ? html`<span class="badge">⏱ ${fmtTimer(g.timeLimit * 1000)}</span>` : ''}</div>`;
+    const joinBtn = solo && !s.joined
+      ? html`<button class="btn ${s.isAdmin ? '' : 'primary big'} block" data-join>✋ ${s.isAdmin ? 'Selbst mitspielen' : 'Mitspielen'}</button>
+          <p class="small muted center" style="margin:8px 0 0">${s.isAdmin ? 'Du spielst als «Admin» mit und leitest das Spiel weiter.' : 'Du spielst für dich allein. Die Punkte zählen nur in diesem Spiel.'}</p>`
+      : !s.joined && !s.isAdmin
       ? (s.myGroupId ? html`<button class="btn primary block big" data-join>✋ Mit meiner Smallgroup beitreten</button>
           ${g.maxPlayers ? html`<p class="small muted center" style="margin:8px 0 0">Du schreibst dann für eure Smallgroup mit (max. ${g.maxPlayers === 1 ? '1 Handy' : `${g.maxPlayers} Handys`} pro Smallgroup).</p>` : ''}`
         : html`<div class="card muted">Tritt zuerst auf der Home-Seite einer Smallgroup bei.</div>`)
       : '';
-    const seatsCard = s.joined && !s.isAdmin ? html`<div class="card section" data-part="seats"></div>` : '';
+    const seatsCard = s.joined && !s.isAdmin && !solo ? html`<div class="card section" data-part="seats"></div>` : '';
     const groupsCard = html`<div class="card section"><h3>Dabei <span data-part="groupcount"></span></h3><div data-part="groups"></div></div>`;
     const phase = r?.phase;
 
@@ -2373,11 +2395,13 @@ async function viewGame(main) {
               <button class="btn primary block big" data-finish>🏁 Spiel beenden</button>`
               : html`<button class="btn primary block big" data-start>▶ ${next} starten</button>`}
             <div class="row">${done ? '' : html`<button class="btn sm grow" data-finish>Spiel beenden</button>`}${r ? html`<button class="btn sm grow" data-discard>Letzte Runde verwerfen</button>` : ''}</div>
-          </div>`
-          : s.joined ? html`<div class="card accent center"><b>${done ? 'Das war die letzte Runde! 🏁' : 'Ihr seid dabei! ✅'}</b><div class="small muted">${done ? 'Danke fürs Mitspielen – die Punkte zählen in der Rangliste.' : r ? 'Nächste Runde startet gleich …' : `Wartet, bis die Runde startet. Es gibt ${roundsText(g.rounds)}.`}</div></div>${seatsCard}` : joinBtn}
+          </div>${solo ? html`<div class="section">${s.joined ? html`<div class="card center"><b>Du spielst selbst mit ✅</b></div>` : joinBtn}</div>` : ''}`
+          : s.joined ? html`<div class="card accent center"><b>${done ? 'Das war die letzte Runde! 🏁' : solo ? 'Du bist dabei! ✅' : 'Ihr seid dabei! ✅'}</b><div class="small muted">${done ? (solo ? 'Danke fürs Mitspielen!' : 'Danke fürs Mitspielen – die Punkte zählen in der Rangliste.')
+            : r ? 'Nächste Runde startet gleich …' : solo ? 'Gleich geht es los. Du spielst für dich allein.' : `Wartet, bis die Runde startet. Es gibt ${roundsText(g.rounds)}.`}</div></div>${seatsCard}` : joinBtn}
         ${DEMO && !s.isAdmin && s.joined ? html`<div class="demobar section">${done
           ? html`<button class="btn primary block big" data-demo-finish>🏁 Demo: Spiel beenden</button>`
-          : html`<button class="btn primary block big" data-demo-round>▶ Demo: ${next} starten</button>`}
+          : html`<button class="btn primary block big" data-demo-round>▶ Demo: ${next} starten</button>
+            ${solo && r ? html`<button class="btn block" style="margin-top:8px" data-demo-finish>🏁 Demo: Spiel beenden</button>` : ''}`}
           <p class="small muted" style="margin:8px 0 0">Im Camp startet der Admin die Runden – für alle gleichzeitig.</p></div>` : ''}
         ${r ? html`<div class="card section"><h3>Resultat Runde ${r.no} · ${r.letter}</h3><div class="small muted" style="margin-bottom:10px">${stopperText(r)}</div><div data-part="reveal"></div></div>` : ''}
         <div data-part="totals"></div>
@@ -2387,14 +2411,14 @@ async function viewGame(main) {
     }
 
     if (phase === 'countdown') {
-      return html`${head}${stageHtml()}${joinBtn}
+      return html`${head}${stageHtml()}${s.isAdmin ? '' : joinBtn}
         ${s.isAdmin ? html`<button class="btn sm ghost block" data-discard>Runde abbrechen</button>` : ''}`;
     }
 
     if (phase === 'playing') {
-      if (s.isAdmin) {
+      if (s.isAdmin && !s.canWrite) {
         return html`${head}
-          <div class="playbar"><span class="l">${r.letter}</span><span>Gruppen schreiben …</span><span class="t" data-timer></span></div>
+          <div class="playbar"><span class="l">${r.letter}</span><span>${solo ? 'Alle' : 'Gruppen'} schreiben …</span><span class="t" data-timer></span></div>
           <div class="card"><h3>Fortschritt</h3><div data-part="progress"></div></div>
           <div class="adminbar section row"><button class="btn danger grow" data-forcestop>⏹ Runde jetzt stoppen</button><button class="btn sm ghost" data-discard>Verwerfen</button></div>`;
       }
@@ -2417,9 +2441,10 @@ async function viewGame(main) {
           ${g.categories.map((c, i) => html`<label class="ans"><span>${c}</span><input class="input ${answers[i]?.trim() ? 'filled' : ''}" data-idx="${i}" value="${answers[i] || ''}" maxlength="60" autocomplete="off" autocorrect="off" spellcheck="false" autocapitalize="words" enterkeyhint="${i === g.categories.length - 1 ? 'done' : 'next'}" placeholder="${r.letter} …"></label>`)}
         </form>
         <button class="stop-btn" data-stop>STOPP! ✋</button>
-        <p class="small muted center" style="margin-top:10px">Erst wenn alle Felder ausgefüllt sind. ${g.maxPlayers ? 'Wer für eure Smallgroup mitschreibt, sieht die Eingaben der anderen live.' : 'Alle in deiner Smallgroup können mittippen.'}</p>
+        <p class="small muted center" style="margin-top:10px">Erst wenn alle Felder ausgefüllt sind. ${solo ? 'Nur der Anfangsbuchstabe gibt 0 Punkte.' : g.maxPlayers ? 'Wer für eure Smallgroup mitschreibt, sieht die Eingaben der anderen live.' : 'Alle in deiner Smallgroup können mittippen.'}</p>
         ${seatsCard}
-        <div class="card section"><h4>Die anderen</h4><div data-part="progress"></div></div>`;
+        <div class="card section"><h4>${solo ? 'Alle im Spiel' : 'Die anderen'}</h4><div data-part="progress"></div></div>
+        ${s.isAdmin ? html`<div class="adminbar section row"><button class="btn danger grow" data-forcestop>⏹ Runde für alle stoppen</button><button class="btn sm ghost" data-discard>Verwerfen</button></div>` : ''}`;
     }
 
     // stopped – Auswertung
@@ -2434,11 +2459,21 @@ async function viewGame(main) {
 
   function createGameHtml(s) {
     const d = S.config.defaults;
-    const lastRounds = s?.rules?.rounds || 2;
+    const solo = !!s?.rules?.solo; // Vorwahl: wie beim letzten Spiel
+    const lastRounds = solo ? 2 : s?.rules?.rounds || 2;
+    const lastSolo = solo ? s.rules.rounds : 0;
+    const sc = s?.rules?.scoring || SCORING_FALLBACK;
     return html`
       <h1>Stadt Land Youth</h1>
       <form class="card" id="cg">
         <h3>Neues Spiel starten</h3>
+        <div class="seg" data-modes>
+          <button type="button" data-gmode="groups" class="${solo ? '' : 'on'}">👥 Smallgroups</button>
+          <button type="button" data-gmode="solo" class="${solo ? 'on' : ''}">🙋 Open Lobby</button>
+        </div>
+        <input type="hidden" name="mode" value="${solo ? 'solo' : 'groups'}">
+        <p class="small muted ${solo ? 'hidden' : ''}" data-when="groups" style="margin-top:-4px">Smallgroups spielen gegeneinander, die Punkte zählen in der Rangliste.</p>
+        <p class="small muted ${solo ? '' : 'hidden'}" data-when="solo" style="margin-top:-4px">Jede Person spielt für sich, auch ohne Smallgroup. Die Punkte zählen nur in diesem Spiel, die Rangliste bleibt unverändert.</p>
         <label class="field"><span>Titel</span><input class="input" name="title" value="Stadt Land Youth" maxlength="60"></label>
         <label class="field"><span>Kategorien (eine pro Zeile)</span><textarea class="input" name="categories" rows="8">${d.categories.join('\n')}</textarea></label>
         <div class="two-col">
@@ -2446,15 +2481,17 @@ async function viewGame(main) {
             <option value="0">Kein Limit (nur STOPP)</option><option value="60">1 Minute</option><option value="90">1:30</option><option value="120">2 Minuten</option><option value="180" selected>3 Minuten</option><option value="300">5 Minuten</option></select></label>
           <label class="field"><span>Buchstaben</span><input class="input" name="letters" value="${d.letters}"></label>
         </div>
-        <p class="small muted" style="margin-top:-4px">Das Zeitlimit ist nur ein Sicherheitsnetz – normalerweise stoppt die schnellste Smallgroup.</p>
-        <label class="field"><span>Runden</span><select class="input" name="rounds">
+        <p class="small muted" style="margin-top:-4px">Das Zeitlimit ist nur ein Sicherheitsnetz – normalerweise stoppt, wer zuerst fertig ist.</p>
+        <label class="field ${solo ? '' : 'hidden'}" data-when="solo"><span>Runden</span><select class="input" name="soloRounds">
+          ${[0, 1, 2, 3, 5, 10].map((n) => html`<option value="${n}" ${n === lastSolo ? 'selected' : ''}>${n ? roundsText(n) : 'Offen – bis du das Spiel beendest'}</option>`)}</select></label>
+        <label class="field ${solo ? 'hidden' : ''}" data-when="groups"><span>Runden</span><select class="input" name="rounds">
           ${[1, 2, 3].map((n) => html`<option value="${n}" ${n === lastRounds ? 'selected' : ''}>${roundsText(n)}</option>`)}</select></label>
-        <p class="small muted" style="margin-top:-4px">Danach ist das Spiel fertig. Punkte pro Kategorie: ${(s?.rules?.scoring || SCORING_FALLBACK).only} = als einzige Gruppe etwas, ${(s?.rules?.scoring || SCORING_FALLBACK).unique} = Wort hat sonst niemand, ${(s?.rules?.scoring || SCORING_FALLBACK).dup} = doppelt.</p>
-        <label class="field"><span>Handys pro Smallgroup, die mitschreiben</span><select class="input" name="maxPlayers">
+        <p class="small muted" style="margin-top:-4px">Punkte pro Kategorie: ${sc.only} = als Einzige etwas, ${sc.unique} = Wort hat sonst niemand, ${sc.dup} = doppelt, 0 = leer, falscher Buchstabe oder nur der Anfangsbuchstabe.</p>
+        <label class="field ${solo ? 'hidden' : ''}" data-when="groups"><span>Handys pro Smallgroup, die mitschreiben</span><select class="input" name="maxPlayers">
           <option value="1">1 Handy</option><option value="2" selected>2 Handys</option><option value="3">3 Handys</option><option value="4">4 Handys</option><option value="0">Unbegrenzt</option></select></label>
-        <p class="small muted" style="margin-top:-4px">Wer für die Smallgroup beitritt, schreibt mit. Die anderen sehen das Antwortblatt live und helfen mündlich.</p>
+        <p class="small muted ${solo ? 'hidden' : ''}" data-when="groups" style="margin-top:-4px">Wer für die Smallgroup beitritt, schreibt mit. Die anderen sehen das Antwortblatt live und helfen mündlich.</p>
         <div class="adminbar" style="margin-bottom:16px;padding:12px">
-          <label class="check"><input type="checkbox" name="push" checked> <span>🔔 Push-Benachrichtigung an alle: «Stadt Land Youth startet»</span></label>
+          <label class="check"><input type="checkbox" name="push" ${solo ? '' : 'checked'}> <span>🔔 Push-Benachrichtigung an alle: «Stadt Land Youth startet»</span></label>
         </div>
         <button class="btn primary block big">Spiel eröffnen</button>
       </form>`;
@@ -2462,11 +2499,19 @@ async function viewGame(main) {
 
   function bind(s) {
     const cg = $('#cg', main);
+    $$('[data-gmode]', main).forEach((b) => (b.onclick = () => {
+      const mode = b.dataset.gmode;
+      $$('[data-gmode]', main).forEach((x) => x.classList.toggle('on', x === b));
+      cg.elements.namedItem('mode').value = mode;
+      $$('[data-when]', cg).forEach((x) => x.classList.toggle('hidden', x.dataset.when !== mode));
+      cg.elements.namedItem('push').checked = mode === 'groups'; // Open Lobby: Push an alle nur, wenn man ihn bewusst ankreuzt
+    }));
     if (cg) cg.onsubmit = (e) => {
       e.preventDefault();
       busy(e.submitter, async () => {
         const data = Object.fromEntries(new FormData(cg));
         data.push = cg.elements.namedItem('push').checked;
+        if (data.mode === 'solo') data.rounds = data.soloRounds;
         const res = await api('POST', '/api/admin/game', data);
         toast(`Spiel eröffnet 🔤${pushInfo(res.push)}`, 'ok');
       });
@@ -2478,6 +2523,11 @@ async function viewGame(main) {
       await S.demo.adminApi('POST', '/api/admin/game', { title: 'Stadt Land Youth', categories: d.categories.join('\n'), timeLimit: 180, letters: d.letters, maxPlayers: 2 });
       if (S.me.group) await api('POST', '/api/game/join');
     });
+    on('[data-demo-solo]', async () => {
+      const d = S.config.defaults;
+      await S.demo.adminApi('POST', '/api/admin/game', { title: 'Stadt Land Youth', mode: 'solo', categories: d.categories.join('\n'), timeLimit: 180, letters: d.letters, rounds: 0 });
+      await api('POST', '/api/game/join');
+    });
     on('[data-demo-round]', () => S.demo.adminApi('POST', '/api/admin/game/round'));
     on('[data-demo-finish]', () => S.demo.adminApi('POST', '/api/admin/game/finish'));
     on('[data-demo-score]', async () => S.demo.autoScore());
@@ -2485,7 +2535,7 @@ async function viewGame(main) {
     on('[data-forcestop]', () => api('POST', '/api/admin/game/stop'));
     const confirmOn = (sel, msg, fn) => { const el = $(sel, main); if (el) el.onclick = () => { if (confirm(msg)) busy(el, fn); }; };
     if (lastRoundDone(s)) on('[data-finish]', () => api('POST', '/api/admin/game/finish'));
-    else confirmOn('[data-finish]', 'Spiel beenden? Die vergebenen Punkte bleiben.', () => api('POST', '/api/admin/game/finish'));
+    else confirmOn('[data-finish]', s.game?.solo ? 'Spiel beenden? Den Endstand sehen danach alle im Spiel-Tab.' : 'Spiel beenden? Die vergebenen Punkte bleiben.', () => api('POST', '/api/admin/game/finish'));
     $$('[data-discard]', main).forEach((el) => (el.onclick = () => { if (confirm('Diese Runde verwerfen? Antworten und Punkte dieser Runde werden gelöscht.')) busy(el, () => api('POST', '/api/admin/game/discard')); }));
 
     const inputs = $$('.answers input', main);
@@ -2545,7 +2595,11 @@ async function viewBeamer(main) {
     const g = s.game;
     let body;
     if (!g) {
-      body = lb && !lb.hidden && lb.groups.length ? html`
+      const last = s.last; // zuletzt Open Lobby gespielt → deren Endstand statt der Camp-Rangliste
+      body = last ? html`
+        <div class="b-main"><div><h1 style="margin-bottom:4vh">Endstand 🏁</h1>
+          <div class="b-lb">${last.ranking.slice(0, 8).map((x, i) => html`<div class="r"><b>${medal(i)}</b><span style="text-align:left">${x.name}</span><b>${x.total}</b></div>`)}</div></div></div>`
+        : lb && !lb.hidden && lb.groups.length ? html`
         <div class="b-main"><div><h1 style="margin-bottom:4vh">Rangliste</h1>
           <div class="b-lb">${lb.groups.slice(0, 8).map((x, i) => html`<div class="r"><b>${medal(i)}</b><span class="b-name">${groupAvatar(x, 'lg')}<span>${x.name}</span></span><b>${x.total}</b></div>`)}</div></div></div>`
         : html`<div class="b-main"><div><img class="b-logo" src="logo.png" alt=""><h1>Jesus First Camp</h1><div class="b-sub">ICF Youth Zürich · 26/27</div></div></div>`;
@@ -2554,7 +2608,7 @@ async function viewBeamer(main) {
       body = r ? html`
         <div class="b-main"><div><h1 style="margin-bottom:4vh">${lastRoundDone(s) ? 'Endstand 🏁' : `Spielstand nach Runde ${r.no}${g.rounds ? ` von ${g.rounds}` : ''}`}</h1>
           <div class="b-lb">${ranking.slice(0, 8).map((x, i) => html`<div class="r"><b>${medal(i)}</b><span style="text-align:left">${x.name}</span><b>${x.total}</b></div>`)}</div></div></div>`
-        : html`<div class="b-main"><div><h1>${g.title}</h1><div class="b-sub">${roundsText(g.rounds)} · Joint jetzt mit eurer Smallgroup in der App! · ${location.host}</div>
+        : html`<div class="b-main"><div><h1>${g.title}</h1><div class="b-sub">${g.solo ? 'Open Lobby · Jede Person spielt für sich – tritt jetzt in der App bei!' : `${roundsText(g.rounds)} · Joint jetzt mit eurer Smallgroup in der App!`} · ${location.host}</div>
           <div class="b-groups">${s.groups.map((x) => html`<span>${x.name}</span>`)}</div></div></div>`;
     } else if (r.phase === 'countdown') {
       body = html`<div class="b-main">${stageHtml()}</div>`;
@@ -2564,7 +2618,7 @@ async function viewBeamer(main) {
     } else {
       body = html`<div class="b-main" style="place-items:start center"><div style="width:100%">
         <div class="stopped-banner"><b>STOPP!</b>${stopperText(r)}</div>
-        <table><thead><tr><th>Smallgroup</th>${g.categories.map((c) => html`<th>${c}</th>`)}</tr></thead>
+        <table><thead><tr><th>${g.solo ? 'Name' : 'Smallgroup'}</th>${g.categories.map((c) => html`<th>${c}</th>`)}</tr></thead>
         <tbody>${(s.reveal || []).map((row) => html`<tr><td><b>${row.name}</b></td>${row.answers.map((a) => html`<td>${a.value || '–'}</td>`)}</tr>`)}</tbody></table></div></div>`;
     }
     set(main, html`<div class="beamer">${top(g ? `${g.title}${r ? ` · Runde ${r.no}${g.rounds ? `/${g.rounds}` : ''}` : ''}` : '')}${body}</div>`);

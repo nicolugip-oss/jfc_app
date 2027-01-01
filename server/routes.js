@@ -329,7 +329,8 @@ export function apiRouter({ io, game }) {
     const userId = tx(() => {
       const id = run(`INSERT INTO users (username, display_name, password_hash, verified, created_at) VALUES (?, ?, ?, ?, ?)`,
         mail, name, pwHash, verified, now()).id;
-      run('UPDATE users SET group_id = ? WHERE id = ?', resolveGroup(b, id), id);
+      // «Ohne Smallgroup» geht auch, z.B. nur für die Open Lobby von Stadt Land Youth (beitreten kann man später auf der Startseite)
+      if (b.groupMode !== 'none') run('UPDATE users SET group_id = ? WHERE id = ?', resolveGroup(b, id), id);
       return id;
     });
     refresh('groups');
@@ -1140,11 +1141,12 @@ export function apiRouter({ io, game }) {
     io.in(`user:${u.id}`).disconnectSockets(true);
     run('DELETE FROM users WHERE id = ?', u.id);
     refresh('groups');
+    game.broadcast();
     res.json({ ok: true });
   });
 
   // Spielsteuerung
-  // Spiel eröffnen – auf Wunsch mit Push an alle ("tritt mit deiner Smallgroup bei")
+  // Spiel eröffnen (mode: groups | solo = Open Lobby) – auf Wunsch mit Push an alle
   a.post('/game', async (req, res) => {
     const b = req.body || {};
     const g = game.create(b);
@@ -1153,7 +1155,8 @@ export function apiRouter({ io, game }) {
       const seats = g.maxPlayers ? ` Pro Smallgroup schreiben ${g.maxPlayers === 1 ? '1 Handy' : `${g.maxPlayers} Handys`} mit.` : '';
       push = await sendPush({
         title: `🔤 ${g.title} startet!`,
-        body: `${g.rounds === 1 ? '1 Runde' : `${g.rounds} Runden`} – tritt jetzt mit deiner Smallgroup bei.${seats}`,
+        body: g.solo ? 'Open Lobby: Jede Person spielt für sich. Tritt jetzt bei!'
+          : `${g.rounds === 1 ? '1 Runde' : `${g.rounds} Runden`} – tritt jetzt mit deiner Smallgroup bei.${seats}`,
         url: '#/spiel',
         tag: 'game',
       }, { excludeUserId: req.user.id });
